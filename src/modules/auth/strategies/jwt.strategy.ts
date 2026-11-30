@@ -1,7 +1,8 @@
-import { Injectable, Optional, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
+import { and, eq } from 'drizzle-orm';
 import { UsersService } from '../../users/users.service';
 import type { AuthUser } from '../../../common/decorators/current-user.decorator';
 import { AppConfigService } from '../../../config/env.config';
@@ -9,12 +10,17 @@ import { AppHttpException } from '../../../common/errors/app-http.exception';
 import { ErrorCode } from '../../../common/errors/error-codes';
 import { DEFAULT_USER_ROLE, isUserRole } from '../../../common/types/user-role';
 import { RequestContextService } from '../../logs';
+import { DRIZZLE } from '../../../database/database.tokens';
+import type { DrizzleDb } from '../../../database/database.module';
+import { authAccessTokens } from '../../../database/drizzle/schema';
 
 /** Carga útil esperada dentro del token JWT. */
 export interface JwtPayload {
   sub: number;
   email: string;
   type: 'access' | 'refresh';
+  sid?: number;
+  tv?: number;
 }
 
 /**
@@ -27,6 +33,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     private readonly users: UsersService,
     private readonly appConfig: AppConfigService,
     @Optional() private readonly requestContext?: RequestContextService,
+    @Optional() @Inject(DRIZZLE) private readonly db?: DrizzleDb,
   ) {
     const secret = config.get<string>('JWT_SECRET');
     if (!secret) throw new Error('JWT_SECRET is not configured');
@@ -52,7 +59,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     }
 
     const user = await this.users.findById(payload.sub);
-    if (!user) {
+    if (!user || Boolean(user.deletedAt)) {
       throw new UnauthorizedException({
         code: 'AUTH.INVALID_TOKEN',
         message: 'Unauthorized',
@@ -65,11 +72,47 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new AppHttpException(ErrorCode.AUTH_EMAIL_NOT_VERIFIED);
     }
 
+    if (
+      typeof payload.tv === 'number' &&
+      typeof user.tokenVersion === 'number' &&
+      payload.tv !== user.tokenVersion
+    ) {
+      throw new UnauthorizedException({
+        code: 'AUTH.INVALID_TOKEN',
+        message: 'Unauthorized',
+      });
+    }
+
+    if (typeof payload.sid === 'number' && this.db) {
+      const [sessionRow] = await this.db
+        .select({
+          id: authAccessTokens.id,
+          abilities: authAccessTokens.abilities,
+          expiresAt: authAccessTokens.expiresAt,
+        })
+        .from(authAccessTokens)
+        .where(and(eq(authAccessTokens.id, payload.sid), eq(authAccessTokens.tokenableId, user.id)))
+        .limit(1);
+
+      const now = new Date();
+      if (
+        !sessionRow ||
+        sessionRow.abilities === '["revoked"]' ||
+        (sessionRow.expiresAt !== null && sessionRow.expiresAt <= now)
+      ) {
+        throw new UnauthorizedException({
+          code: 'AUTH.INVALID_TOKEN',
+          message: 'Unauthorized',
+        });
+      }
+    }
+
     const authUser: AuthUser = {
       id: user.id,
       email: user.email,
       fullName: user.fullName ?? '',
       role: isUserRole(user.role) ? user.role : DEFAULT_USER_ROLE,
+      ...(typeof payload.sid === 'number' ? { sessionId: payload.sid } : {}),
     };
 
     this.requestContext?.setActor({

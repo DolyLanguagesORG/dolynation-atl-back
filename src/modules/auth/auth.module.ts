@@ -9,6 +9,7 @@ import { UsersModule } from '../users/users.module';
 import { ReadingsModule } from '../readings/readings.module';
 import { MailModule } from '../mail/mail.module';
 import { AuthEmailTokenService } from './auth-email-token.service';
+import { AuthMfaService } from './mfa/auth-mfa.service';
 import { AuthOAuthService } from './oauth/auth-oauth.service';
 import { GoogleOAuthProvider } from './oauth/google-oauth.provider';
 import { MicrosoftOAuthProvider } from './oauth/microsoft-oauth.provider';
@@ -40,6 +41,7 @@ import type { EnvSchema } from '../../config/env.validation';
   controllers: [AuthController],
   providers: [
     AuthService,
+    AuthMfaService,
     AuthEmailTokenService,
     JwtStrategy,
     OidcJwksVerifier,
@@ -47,6 +49,6 @@ import type { EnvSchema } from '../../config/env.validation';
     MicrosoftOAuthProvider,
     AuthOAuthService,
   ],
-  exports: [AuthService, AuthOAuthService],
+  exports: [AuthService, AuthMfaService, AuthOAuthService],
 })
 export class AuthModule {}

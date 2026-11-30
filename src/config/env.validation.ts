@@ -56,6 +56,8 @@ const baseEnvSchema = z.object({
   // en el arranque (y `JWT_ACCESS_TTL=` dejaria los tokens sin expirar).
   JWT_ACCESS_TTL: z.preprocess(emptyToUndefined, z.string().default('5m')),
   JWT_REFRESH_TTL: z.preprocess(emptyToUndefined, z.string().default('30d')),
+  // Clave opcional para cifrar secretos MFA (AES-256-GCM). Si se omite, se deriva desde JWT_SECRET.
+  MFA_ENCRYPTION_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
 
   // ===== Proveedores de IA =====
   // Proveedores registrados en `AIProviderFactory`: `minimax` y `google`.

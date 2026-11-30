@@ -62,6 +62,14 @@ export const users = pgTable(
      * en `user_settings.selected_languages`.
      */
     locale: varchar('locale', { length: 10 }).notNull().default('es'),
+    /** Versión incremental de tokens para invalidación inmediata global (`logout-all` / reset). */
+    tokenVersion: integer('token_version').notNull().default(1),
+    /** Indica si la autenticación multifactor (TOTP) está activada en la cuenta. */
+    mfaEnabled: boolean('mfa_enabled').notNull().default(false),
+    /** Secreto TOTP cifrado con AES-256-GCM en el servidor. */
+    mfaSecretEncrypted: text('mfa_secret_encrypted'),
+    /** Marca temporal de activación de MFA. */
+    mfaEnabledAt: timestamp('mfa_enabled_at', { withTimezone: false }),
     createdAt: timestamp('created_at', { withTimezone: false }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: false }),
     deletedAt: timestamp('deleted_at', { withTimezone: false }),
@@ -143,22 +151,33 @@ export const accessRequests = pgTable(
   }),
 );
 
-/** Tokens de sesión persistidos (actualmente usado para el hash de refresh tokens y su revocación). */
-export const authAccessTokens = pgTable('auth_access_tokens', {
-  id: serial('id').primaryKey(),
-  tokenableId: integer('tokenable_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  type: varchar('type', { length: 255 }).notNull(),
-  name: varchar('name', { length: 255 }),
-  hash: varchar('hash', { length: 255 }).notNull(),
-  abilities: text('abilities').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: false }),
-  updatedAt: timestamp('updated_at', { withTimezone: false }),
-  lastUsedAt: timestamp('last_used_at', { withTimezone: false }),
-  expiresAt: timestamp('expires_at', { withTimezone: false }),
-  deletedAt: timestamp('deleted_at', { withTimezone: false }),
-});
+/** Tokens de sesión persistidos (refresh tokens con metadatos de dispositivo y revocación). */
+export const authAccessTokens = pgTable(
+  'auth_access_tokens',
+  {
+    id: serial('id').primaryKey(),
+    tokenableId: integer('tokenable_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    type: varchar('type', { length: 255 }).notNull(),
+    name: varchar('name', { length: 255 }),
+    hash: varchar('hash', { length: 255 }).notNull(),
+    abilities: text('abilities').notNull(),
+    ipAddress: varchar('ip_address', { length: 64 }),
+    userAgent: varchar('user_agent', { length: 512 }),
+    deviceLabel: varchar('device_label', { length: 120 }),
+    createdAt: timestamp('created_at', { withTimezone: false }),
+    updatedAt: timestamp('updated_at', { withTimezone: false }),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: false }),
+    expiresAt: timestamp('expires_at', { withTimezone: false }),
+    deletedAt: timestamp('deleted_at', { withTimezone: false }),
+  },
+  (table) => ({
+    activeTokenableIdx: index('idx_auth_access_tokens_tokenable_active')
+      .on(table.tokenableId)
+      .where(sql`deleted_at IS NULL`),
+  }),
+);
 
 /**
  * Tokens de un solo uso para confirmar el correo de la cuenta y para restablecer
@@ -845,12 +864,37 @@ export const userOAuthAccounts = pgTable(
   }),
 );
 
+/**
+ * Códigos de respaldo de un solo uso para autenticación multifactor (MFA).
+ * Se persiste únicamente el hash SHA-256 del código normalizado.
+ */
+export const userMfaBackupCodes = pgTable(
+  'user_mfa_backup_codes',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: varchar('code_hash', { length: 64 }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: false }),
+    createdAt: timestamp('created_at', { withTimezone: false }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userIdIdx: index('idx_user_mfa_backup_codes_user_id').on(table.userId),
+    userHashUnique: uniqueIndex('uq_user_mfa_backup_codes_user_hash').on(
+      table.userId,
+      table.codeHash,
+    ),
+  }),
+);
+
 /** Mapa completo de tablas exportadas para consultas relacionales de Drizzle. */
 
 export const schema = {
   roles,
   users,
   userOAuthAccounts,
+  userMfaBackupCodes,
   userSettings,
   authAccessTokens,
   authEmailTokens,

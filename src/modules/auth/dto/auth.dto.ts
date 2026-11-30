@@ -213,3 +213,76 @@ export class OAuthExchangeDto {
   @IsIn(SUPPORTED_UI_LOCALES)
   locale?: (typeof SUPPORTED_UI_LOCALES)[number];
 }
+
+/**
+ * DTO de entrada con un código TOTP de 6 dígitos o código de respaldo MFA.
+ */
+export class MfaCodeDto {
+  @ApiProperty({
+    example: '123456',
+    minLength: 6,
+    maxLength: 32,
+    description: '6-digit TOTP code from authenticator app or one-time backup code',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(6)
+  @MaxLength(32)
+  code!: string;
+}
+
+/**
+ * DTO de entrada para completar el reto MFA tras iniciar sesión con contraseña u OAuth.
+ */
+export class MfaVerifyChallengeDto {
+  @ApiProperty({
+    minLength: 16,
+    maxLength: 2048,
+    description:
+      'Temporary MFA challenge token returned by /auth/login or /auth/oauth/:provider/exchange',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(16)
+  @MaxLength(2048)
+  challengeToken!: string;
+
+  @ApiProperty({
+    example: '123456',
+    minLength: 6,
+    maxLength: 32,
+    description: '6-digit TOTP code from authenticator app or one-time backup code',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(6)
+  @MaxLength(32)
+  code!: string;
+}
+
+/**
+ * DTO de entrada para desactivar MFA validando código y contraseña vigente cuando aplique.
+ */
+export class MfaDisableDto {
+  @ApiProperty({
+    example: '123456',
+    minLength: 6,
+    maxLength: 32,
+    description: '6-digit TOTP code or one-time backup code to authorize disabling MFA',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(6)
+  @MaxLength(32)
+  code!: string;
+
+  @ApiPropertyOptional({
+    minLength: 1,
+    maxLength: 128,
+    description: 'Current account password (required for accounts with a local password)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  password?: string;
+}

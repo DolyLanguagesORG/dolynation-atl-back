@@ -24,7 +24,9 @@ import {
 /** Resultado devuelto al completar el intercambio OAuth en backend. */
 export interface OAuthExchangeResult {
   user: AuthUserView;
-  tokens: AuthTokens;
+  tokens: AuthTokens | null;
+  mfaRequired?: boolean;
+  mfaChallengeToken?: string;
   provider: SupportedOAuthProvider;
   isNewUser: boolean;
   linkedExistingAccount: boolean;

@@ -17,6 +17,7 @@ describe('UsersController', () => {
     lastStreakDate: '2026-10-17',
     emailVerifiedAt: new Date('2026-10-01T00:05:00Z'),
     locale: 'es',
+    mfaEnabled: false,
     createdAt: new Date('2026-10-01T00:00:00Z'),
     selectedLanguages: ['fr'],
   };

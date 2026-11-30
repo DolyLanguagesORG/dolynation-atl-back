@@ -43,11 +43,11 @@ Content-Type: application/json
 GET {{baseUrl}}/user/profile
 Authorization: Bearer {{accessB}}
 
-### 6.4 Dispositivo A ejecuta logout-all -> 200 OK (revoca todos los refresh tokens)
+### 6.4 Dispositivo A ejecuta logout-all -> 200 OK (revoca refresh tokens e incrementa token_version)
 POST {{baseUrl}}/auth/logout-all
 Authorization: Bearer {{accessA}}
 
-### 6.5 Dispositivo B aún puede operar brevemente mientras su access token corto no haya expirado -> 200 OK
+### 6.5 Dispositivo B pierde acceso de inmediato (token_version invalidado) -> 401 Unauthorized
 GET {{baseUrl}}/auth/me
 Authorization: Bearer {{accessB}}
 

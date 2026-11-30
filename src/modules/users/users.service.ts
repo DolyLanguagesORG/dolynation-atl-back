@@ -67,6 +67,8 @@ export interface PublicUser {
   emailVerifiedAt: Date | null;
   /** Locale de interfaz del usuario (`es` | `en`), usado en los correos transaccionales. */
   locale: string;
+  /** Indica si la autenticación multifactor (MFA / TOTP) está activa en la cuenta. */
+  mfaEnabled: boolean;
   createdAt: Date;
 }
 
@@ -289,8 +291,25 @@ export class UsersService {
       lastStreakDate: user.lastStreakDate,
       emailVerifiedAt: user.emailVerifiedAt ?? null,
       locale: user.locale,
+      mfaEnabled: Boolean(user.mfaEnabled),
       createdAt: user.createdAt,
     };
+  }
+
+  /**
+   * Incrementa `token_version` para invalidar de inmediato todos los JWT activos
+   * emitidos previamente para la cuenta.
+   */
+  async incrementTokenVersion(userId: number): Promise<number> {
+    const [updated] = await this.db
+      .update(users)
+      .set({
+        tokenVersion: sql`${users.tokenVersion} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId))
+      .returning({ tokenVersion: users.tokenVersion });
+    return updated?.tokenVersion ?? 1;
   }
 
   /**

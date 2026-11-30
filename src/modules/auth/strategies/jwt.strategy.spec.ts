@@ -127,4 +127,77 @@ describe('JwtStrategy', () => {
 
     expect(result).toEqual<AuthUser>({ id: 42, email: 'a@b.c', fullName: 'A B', role: 'student' });
   });
+
+  it('rejects tokens whose tokenVersion lags behind the user record', async () => {
+    usersService.findById.mockResolvedValue({
+      id: 42,
+      email: 'a@b.c',
+      fullName: 'A B',
+      role: 'student',
+      tokenVersion: 3,
+      deletedAt: null,
+    } as never);
+
+    await expect(
+      strategy.validate({ sub: 42, email: 'a@b.c', type: 'access', tv: 2 }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('validates active session id (sid) and rejects revoked sessions when db is present', async () => {
+    const limit = jest.fn();
+    const dbMock = {
+      select: jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit }),
+        }),
+      }),
+    };
+    const strategyWithDb = new JwtStrategy(
+      { get: jest.fn().mockReturnValue('a'.repeat(64)) } as unknown as ConfigService,
+      usersService as unknown as UsersService,
+      {
+        get mail() {
+          return { verificationRequired: false };
+        },
+      } as unknown as AppConfigService,
+      undefined,
+      dbMock as never,
+    );
+
+    usersService.findById.mockResolvedValue({
+      id: 42,
+      email: 'a@b.c',
+      fullName: 'A B',
+      role: 'student',
+      tokenVersion: 1,
+      deletedAt: null,
+    } as never);
+
+    limit.mockResolvedValueOnce([
+      {
+        id: 19,
+        abilities: '["refresh"]',
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    ]);
+    const valid = await strategyWithDb.validate({
+      sub: 42,
+      email: 'a@b.c',
+      type: 'access',
+      sid: 19,
+      tv: 1,
+    });
+    expect(valid.sessionId).toBe(19);
+
+    limit.mockResolvedValueOnce([
+      {
+        id: 19,
+        abilities: '["revoked"]',
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    ]);
+    await expect(
+      strategyWithDb.validate({ sub: 42, email: 'a@b.c', type: 'access', sid: 19, tv: 1 }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
 });
