@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseIntPipe,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBadGatewayResponse,
   ApiBadRequestResponse,
@@ -14,10 +24,17 @@ import {
 import { ApiErrorDto } from '../../common/errors/api-error.dto';
 import {
   AuthResponseDto,
+  AuthSessionRevokedDto,
+  AuthSessionsListDto,
   AuthTokensDto,
   AuthUserViewDto,
   EmailSentDto,
   EmailVerifiedDto,
+  MfaBackupCodesDto,
+  MfaConfirmDto,
+  MfaDisabledDto,
+  MfaSetupDto,
+  MfaStatusDto,
   OAuthAuthResponseDto,
   OAuthProvidersResponseDto,
   PasswordUpdatedDto,
@@ -29,6 +46,7 @@ import {
   ApiOkResponseOf,
 } from '../../common/types/api-envelope.decorators';
 import { AuthService } from './auth.service';
+import { AuthMfaService } from './mfa/auth-mfa.service';
 import { AuthOAuthService } from './oauth/auth-oauth.service';
 import {
   RegisterDto,
@@ -39,6 +57,9 @@ import {
   ResendVerificationDto,
   ResetPasswordDto,
   OAuthExchangeDto,
+  MfaCodeDto,
+  MfaVerifyChallengeDto,
+  MfaDisableDto,
 } from './dto/auth.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { AllowWithoutSubscription } from '../../common/decorators/allow-without-subscription.decorator';
@@ -58,6 +79,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly oauth: AuthOAuthService,
+    private readonly mfa: AuthMfaService,
   ) {}
 
   /**
@@ -301,7 +323,8 @@ export class AuthController {
   }
 
   /**
-   * Invalida todos los refresh tokens activos del usuario; los access tokens emitidos siguen vigentes hasta expirar.
+   * Invalida todos los refresh tokens activos del usuario e incrementa `token_version`
+   * para revocar de inmediato todas las sesiones en todos los dispositivos.
    */
   @ApiBearerAuth('access-token')
   @AllowWithoutSubscription()
@@ -309,7 +332,8 @@ export class AuthController {
   @Post('logout-all')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Cerrar todas las sesiones invalidando todos los refresh tokens del usuario',
+    summary:
+      'Cerrar todas las sesiones invalidando de inmediato todos los tokens de acceso y actualización del usuario',
   })
   @ApiOkResponseEmpty()
   @ApiUnauthorizedResponse({
@@ -319,6 +343,176 @@ export class AuthController {
   async logoutAll(@CurrentUser() current: AuthUser): Promise<ApiResponse<null>> {
     await this.auth.logoutAll(current.id);
     return apiOk('Logged out from all sessions', null);
+  }
+
+  /**
+   * Lista las sesiones activas por dispositivo de la cuenta autenticada.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Get('sessions')
+  @ApiOperation({
+    summary: 'List active sessions and device metadata for the authenticated user',
+  })
+  @ApiOkResponseOf(AuthSessionsListDto)
+  @ApiUnauthorizedResponse({
+    description: 'Autenticación faltante o inválida',
+    type: ApiErrorDto,
+  })
+  async listSessions(@CurrentUser() current: AuthUser): Promise<ApiResponse<AuthSessionsListDto>> {
+    const result = await this.auth.listSessions(current.id, current.sessionId);
+    return apiOk('Active sessions', result);
+  }
+
+  /**
+   * Revoca de forma remota e inmediata una sesión específica del usuario.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Delete('sessions/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Revoke a specific active session by ID (immediate remote logout)',
+  })
+  @ApiParam({ name: 'id', type: Number, description: 'Session ID returned by GET /auth/sessions' })
+  @ApiOkResponseOf(AuthSessionRevokedDto)
+  @ApiUnauthorizedResponse({
+    description: 'Autenticación faltante o inválida',
+    type: ApiErrorDto,
+  })
+  async revokeSession(
+    @CurrentUser() current: AuthUser,
+    @Param('id', ParseIntPipe) sessionId: number,
+  ): Promise<ApiResponse<AuthSessionRevokedDto>> {
+    const result = await this.auth.revokeSession(current.id, sessionId, current.sessionId);
+    return apiOk('Session revoked', result);
+  }
+
+  /**
+   * Consulta el estado actual de MFA (TOTP) y códigos de respaldo disponibles.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Get('mfa/status')
+  @ApiOperation({ summary: 'Get MFA (TOTP) status and remaining backup codes count' })
+  @ApiOkResponseOf(MfaStatusDto)
+  @ApiUnauthorizedResponse({
+    description: 'Autenticación faltante o inválida',
+    type: ApiErrorDto,
+  })
+  async getMfaStatus(@CurrentUser() current: AuthUser): Promise<ApiResponse<MfaStatusDto>> {
+    const result = await this.mfa.getStatus(current.id);
+    return apiOk('MFA status', result);
+  }
+
+  /**
+   * Inicia la configuración MFA generando un secreto TOTP y su URI otpauth para código QR.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Post('mfa/setup')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Initiate TOTP MFA setup and return QR otpauth URI' })
+  @ApiOkResponseOf(MfaSetupDto)
+  @ApiConflictResponse({ description: 'MFA is already enabled', type: ApiErrorDto })
+  @ApiUnauthorizedResponse({ description: 'Autenticación faltante o inválida', type: ApiErrorDto })
+  async setupMfa(@CurrentUser() current: AuthUser): Promise<ApiResponse<MfaSetupDto>> {
+    const result = await this.mfa.setup(current.id);
+    return apiOk('MFA setup initiated', result);
+  }
+
+  /**
+   * Confirma el código TOTP inicial, activa MFA y devuelve los códigos de respaldo.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Post('mfa/confirm')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Confirm TOTP setup code, enable MFA, and issue backup codes' })
+  @ApiOkResponseOf(MfaConfirmDto)
+  @ApiBadRequestResponse({
+    description: 'MFA setup required or validation error',
+    type: ApiErrorDto,
+  })
+  @ApiUnauthorizedResponse({ description: 'Invalid TOTP code', type: ApiErrorDto })
+  @ApiConflictResponse({ description: 'MFA is already enabled', type: ApiErrorDto })
+  async confirmMfa(
+    @CurrentUser() current: AuthUser,
+    @Body() dto: MfaCodeDto,
+  ): Promise<ApiResponse<MfaConfirmDto>> {
+    const result = await this.mfa.confirm(current.id, dto.code);
+    return apiOk('MFA enabled successfully', result);
+  }
+
+  /**
+   * Completa el inicio de sesión validando el reto MFA con TOTP o código de respaldo.
+   */
+  @Public()
+  @RateLimitByIp({ action: 'auth_mfa_verify', maxRequests: 10, windowMs: 15 * 60_000 })
+  @Post('mfa/verify')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Complete sign-in by verifying an MFA challenge with TOTP or backup code',
+  })
+  @ApiOkResponseOf(AuthResponseDto)
+  @ApiUnauthorizedResponse({
+    description: 'Invalid/expired MFA challenge or invalid verification code',
+    type: ApiErrorDto,
+  })
+  @ApiBadRequestResponse({ description: 'Error de validación', type: ApiErrorDto })
+  async verifyMfaChallenge(
+    @Body() dto: MfaVerifyChallengeDto,
+  ): Promise<ApiResponse<AuthResponseDto>> {
+    const result = await this.mfa.verifyChallenge(dto.challengeToken, dto.code);
+    return apiOk('MFA verification successful', result);
+  }
+
+  /**
+   * Regenera los 8 códigos de respaldo de un solo uso tras confirmar un código TOTP vigente.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Post('mfa/backup-codes/regenerate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Regenerate single-use MFA backup codes' })
+  @ApiOkResponseOf(MfaBackupCodesDto)
+  @ApiBadRequestResponse({ description: 'MFA is not enabled', type: ApiErrorDto })
+  @ApiUnauthorizedResponse({ description: 'Invalid TOTP code', type: ApiErrorDto })
+  async regenerateBackupCodes(
+    @CurrentUser() current: AuthUser,
+    @Body() dto: MfaCodeDto,
+  ): Promise<ApiResponse<MfaBackupCodesDto>> {
+    const result = await this.mfa.regenerateBackupCodes(current.id, dto.code);
+    return apiOk('Backup codes regenerated', result);
+  }
+
+  /**
+   * Desactiva MFA validando código TOTP/respaldo y contraseña vigente cuando aplique.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Post('mfa/disable')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Disable TOTP MFA for the authenticated account' })
+  @ApiOkResponseOf(MfaDisabledDto)
+  @ApiBadRequestResponse({ description: 'MFA is not enabled', type: ApiErrorDto })
+  @ApiUnauthorizedResponse({
+    description: 'Invalid password or verification code',
+    type: ApiErrorDto,
+  })
+  async disableMfa(
+    @CurrentUser() current: AuthUser,
+    @Body() dto: MfaDisableDto,
+  ): Promise<ApiResponse<MfaDisabledDto>> {
+    const result = await this.mfa.disable(current.id, dto.code, dto.password);
+    return apiOk('MFA disabled', result);
   }
   /**
    * Devuelve el perfil público del usuario autenticado, sin exponer datos sensibles.

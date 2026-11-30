@@ -114,6 +114,12 @@ export class AuthUserViewDto {
       'Locale de interfaz del usuario. Determina el idioma de los correos transaccionales',
   })
   locale!: string;
+
+  @ApiProperty({
+    example: false,
+    description: 'Indica si la autenticación multifactor (TOTP) está activada en la cuenta',
+  })
+  mfaEnabled!: boolean;
 }
 
 /**
@@ -149,8 +155,25 @@ export class AuthResponseDto {
   })
   user!: AuthUserViewDto;
 
-  @ApiProperty({ type: () => AuthTokensDto, description: 'Par de tokens emitidos para la sesión' })
-  tokens!: AuthTokensDto;
+  @ApiProperty({
+    type: () => AuthTokensDto,
+    nullable: true,
+    description:
+      'Par de tokens emitidos para la sesión. Es nulo cuando se requiere completar verificación MFA',
+  })
+  tokens!: AuthTokensDto | null;
+
+  @ApiPropertyOptional({
+    example: false,
+    description: 'Indica si la cuenta requiere completar un reto MFA antes de emitir tokens',
+  })
+  mfaRequired?: boolean;
+
+  @ApiPropertyOptional({
+    example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…',
+    description: 'Token temporal de reto MFA para enviar a POST /auth/mfa/verify',
+  })
+  mfaChallengeToken?: string;
 }
 
 /**
@@ -287,8 +310,25 @@ export class OAuthAuthResponseDto {
   })
   user!: AuthUserViewDto;
 
-  @ApiProperty({ type: () => AuthTokensDto, description: 'Par de tokens emitidos para la sesión' })
-  tokens!: AuthTokensDto;
+  @ApiProperty({
+    type: () => AuthTokensDto,
+    nullable: true,
+    description:
+      'Par de tokens emitidos para la sesión. Es nulo cuando se requiere completar verificación MFA',
+  })
+  tokens!: AuthTokensDto | null;
+
+  @ApiPropertyOptional({
+    example: false,
+    description: 'Indica si la cuenta requiere completar verificación MFA antes de emitir tokens',
+  })
+  mfaRequired?: boolean;
+
+  @ApiPropertyOptional({
+    example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9…',
+    description: 'Token temporal de reto MFA para enviar a POST /auth/mfa/verify',
+  })
+  mfaChallengeToken?: string;
 
   @ApiProperty({
     example: 'google',
@@ -309,6 +349,170 @@ export class OAuthAuthResponseDto {
       'Indica si la identidad OAuth se vinculó automáticamente a una cuenta existente con el mismo correo',
   })
   linkedExistingAccount!: boolean;
+}
+
+/**
+ * Sesión activa por dispositivo devuelta por `GET /auth/sessions`.
+ */
+export class AuthSessionItemDto {
+  @ApiProperty({ example: 18, description: 'Identificador único de la sesión' })
+  id!: number;
+
+  @ApiProperty({ example: 'Chrome en Windows', description: 'Etiqueta legible del dispositivo' })
+  deviceLabel!: string;
+
+  @ApiProperty({
+    example: '203.0.113.10',
+    nullable: true,
+    description: 'Dirección IP registrada para la sesión',
+  })
+  ipAddress!: string | null;
+
+  @ApiProperty({
+    example: 'Mozilla/5.0 ...',
+    nullable: true,
+    description: 'Cabecera User-Agent registrada para la sesión',
+  })
+  userAgent!: string | null;
+
+  @ApiProperty({
+    example: '2026-11-30T10:00:00.000Z',
+    format: 'date-time',
+    nullable: true,
+    description: 'Fecha de creación de la sesión',
+  })
+  createdAt!: Date | null;
+
+  @ApiProperty({
+    example: '2026-11-30T10:15:00.000Z',
+    format: 'date-time',
+    nullable: true,
+    description: 'Último uso o rotación registrada de la sesión',
+  })
+  lastUsedAt!: Date | null;
+
+  @ApiProperty({
+    example: '2026-12-30T10:00:00.000Z',
+    format: 'date-time',
+    nullable: true,
+    description: 'Fecha de expiración del refresh token de la sesión',
+  })
+  expiresAt!: Date | null;
+
+  @ApiProperty({ example: true, description: 'Indica si corresponde a la sesión de esta petición' })
+  isCurrent!: boolean;
+}
+
+/**
+ * Estructura de `data` para `GET /auth/sessions` (200).
+ */
+export class AuthSessionsListDto {
+  @ApiProperty({
+    type: () => [AuthSessionItemDto],
+    description: 'Listado de sesiones activas del usuario autenticado',
+  })
+  sessions!: AuthSessionItemDto[];
+}
+
+/**
+ * Estructura de `data` para `DELETE /auth/sessions/{id}` (200).
+ */
+export class AuthSessionRevokedDto {
+  @ApiProperty({ example: true, description: 'Indica que la sesión quedó revocada' })
+  revoked!: boolean;
+
+  @ApiProperty({ example: 18, description: 'Identificador de la sesión revocada' })
+  sessionId!: number;
+
+  @ApiProperty({
+    example: false,
+    description: 'Indica si la sesión revocada era la sesión desde la cual se hizo la petición',
+  })
+  isCurrentSession!: boolean;
+}
+
+/**
+ * Estructura de `data` para `GET /auth/mfa/status` (200).
+ */
+export class MfaStatusDto {
+  @ApiProperty({ example: false, description: 'Indica si MFA está habilitado en la cuenta' })
+  enabled!: boolean;
+
+  @ApiProperty({
+    example: null,
+    format: 'date-time',
+    nullable: true,
+    description: 'Fecha y hora en que se confirmó MFA',
+  })
+  enabledAt!: Date | null;
+
+  @ApiProperty({
+    example: 8,
+    description: 'Cantidad de códigos de respaldo de un solo uso disponibles sin consumir',
+  })
+  backupCodesRemaining!: number;
+}
+
+/**
+ * Estructura de `data` para `POST /auth/mfa/setup` (200).
+ */
+export class MfaSetupDto {
+  @ApiProperty({
+    example: 'JBSWY3DPEHPK3PXP',
+    description: 'Secreto TOTP en Base32 para carga manual en la app autenticadora',
+  })
+  secret!: string;
+
+  @ApiProperty({
+    example:
+      'otpauth://totp/DolyNation:user%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=DolyNation',
+    description: 'URI otpauth estándar para generar el código QR',
+  })
+  otpauthUrl!: string;
+
+  @ApiProperty({ example: 'DolyNation', description: 'Nombre del emisor TOTP' })
+  issuer!: string;
+
+  @ApiProperty({
+    example: 'user@example.com',
+    description: 'Identificador de cuenta mostrado en TOTP',
+  })
+  accountName!: string;
+}
+
+/**
+ * Estructura de `data` para `POST /auth/mfa/confirm` (200).
+ */
+export class MfaConfirmDto {
+  @ApiProperty({ example: true, description: 'Confirma que MFA quedó habilitado' })
+  enabled!: boolean;
+
+  @ApiProperty({
+    type: [String],
+    example: ['ABCD-EFGH'],
+    description: 'Códigos de respaldo de un solo uso generados al activar MFA',
+  })
+  backupCodes!: string[];
+}
+
+/**
+ * Estructura de `data` para `POST /auth/mfa/backup-codes/regenerate` (200).
+ */
+export class MfaBackupCodesDto {
+  @ApiProperty({
+    type: [String],
+    example: ['ABCD-EFGH'],
+    description: 'Nuevos códigos de respaldo de un solo uso que reemplazan los anteriores',
+  })
+  backupCodes!: string[];
+}
+
+/**
+ * Estructura de `data` para `POST /auth/mfa/disable` (200).
+ */
+export class MfaDisabledDto {
+  @ApiProperty({ example: false, description: 'Confirma que MFA quedó deshabilitado' })
+  enabled!: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -12,7 +12,16 @@ import { DRIZZLE } from '../../database/database.tokens';
 import { authAccessTokens, userOAuthAccounts } from '../../database/drizzle/schema';
 import type { DrizzleDb } from '../../database/database.module';
 import type { User } from '../../database/drizzle/types';
-import type { IAuthService, AuthTokens, AuthUserView, RegisterResult } from './auth.types';
+import type {
+  IAuthService,
+  AuthTokens,
+  AuthUserView,
+  RegisterResult,
+  AuthLoginResult,
+  AuthSessionSummary,
+  AuthSessionRevokedResult,
+} from './auth.types';
+import { parseDeviceLabel, sanitizeIpAddress, sanitizeUserAgent } from './session-device.util';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { AuthEmailTokenService } from './auth-email-token.service';
 import { MailService } from '../mail/mail.service';
@@ -35,11 +44,13 @@ import { DEFAULT_UI_LOCALE } from '../../common/types/locale';
 const DUMMY_PASSWORD_HASH =
   '$argon2id$v=19$m=65536,t=3,p=4$CE2w4hZYapxMoptUfZgR2A$aqYoxIk1Q60/npauPIakLwYea5vjzxNBxSFT4mIsNwY';
 
-/** Carga útil codificada dentro de los tokens JWT de acceso y refresco. */
+/** Carga útil codificada dentro de los tokens JWT de acceso, refresco y reto MFA. */
 interface JwtPayload {
   sub: number;
   email: string;
-  type: 'access' | 'refresh';
+  type: 'access' | 'refresh' | 'mfa_challenge';
+  sid?: number;
+  tv?: number;
   jti?: string;
 }
 
@@ -125,7 +136,9 @@ export class AuthService implements IAuthService {
     const verificationRequired = this.config.mail.verificationRequired;
     const tokens = verificationRequired
       ? null
-      : await this.signTokensFor(created.id, created.email);
+      : await this.signTokensFor(created.id, created.email, {
+          tokenVersion: created.tokenVersion ?? 1,
+        });
 
     this.requestContext?.setActor({
       id: created.id,
@@ -162,9 +175,10 @@ export class AuthService implements IAuthService {
   }
 
   /**
-   * Valida correo y contraseña y devuelve el perfil público junto con los tokens JWT.
+   * Valida correo y contraseña y devuelve el perfil público junto con los tokens JWT
+   * o un reto MFA temporal cuando el usuario tiene 2FA activado.
    */
-  async login(input: LoginDto): Promise<{ user: AuthUserView; tokens: AuthTokens }> {
+  async login(input: LoginDto): Promise<AuthLoginResult> {
     const user = await this.users.findByEmailInsensitive(input.email);
     if (!user) {
       await this.users.verifyPassword(input.password, DUMMY_PASSWORD_HASH);
@@ -232,30 +246,100 @@ export class AuthService implements IAuthService {
       throw err;
     }
 
+    if (user.mfaEnabled) {
+      return this.issueMfaChallenge(user, { flow: 'password' });
+    }
+
+    const session = await this.issueAuthenticatedSession(user, {
+      event: 'auth.user_login',
+      summary: `User #${user.id} (${user.email}) logged in`,
+    });
+    return { ...session, mfaRequired: false };
+  }
+
+  /**
+   * Emite un reto temporal MFA (sin emitir sesión) cuando la cuenta tiene TOTP activado.
+   */
+  async issueMfaChallenge(
+    user: UserWithRole,
+    metadata?: Record<string, unknown>,
+  ): Promise<AuthLoginResult> {
     this.requestContext?.setActor({
       id: user.id,
       email: user.email,
       role: user.role,
     });
-    const tokens = await this.signTokensFor(user.id, user.email);
-    await this.authEventLogs.logAuthEvent('user_login', user.id);
+    const mfaChallengeToken = await this.jwt.signAsync(
+      {
+        sub: user.id,
+        email: user.email,
+        type: 'mfa_challenge',
+        tv: user.tokenVersion ?? 1,
+      } satisfies JwtPayload,
+      { expiresIn: this.config.mfa.challengeTtl as `${number}${'s' | 'm' | 'h' | 'd'}` },
+    );
+
     await this.auditLogs?.logEvent({
       module: 'auth',
       action: 'AUTH',
-      event: 'auth.user_login',
+      event: 'auth.mfa_challenge_issued',
       entityType: 'users',
       entityId: user.id,
       actorUserId: user.id,
       actorEmail: user.email,
       actorRole: user.role,
       targetUserId: user.id,
-      summary: `User #${user.id} (${user.email}) logged in`,
+      summary: `MFA challenge issued for user #${user.id} (${user.email})`,
+      ...(metadata ? { metadata } : {}),
+    });
+
+    return {
+      user: this.users.toPublic(user),
+      tokens: null,
+      mfaRequired: true,
+      mfaChallengeToken,
+    };
+  }
+
+  /**
+   * Emite el par de tokens JWT y registra el evento de acceso para un usuario ya autenticado.
+   */
+  async issueAuthenticatedSession(
+    user: UserWithRole,
+    meta: {
+      authEvent?: 'user_login' | 'user_registered';
+      event: string;
+      summary: string;
+      metadata?: Record<string, unknown>;
+    },
+  ): Promise<{ user: AuthUserView; tokens: AuthTokens }> {
+    this.requestContext?.setActor({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+    });
+    const tokens = await this.signTokensFor(user.id, user.email, {
+      tokenVersion: user.tokenVersion ?? 1,
+    });
+    await this.authEventLogs.logAuthEvent(meta.authEvent ?? 'user_login', user.id);
+    await this.auditLogs?.logEvent({
+      module: 'auth',
+      action: 'AUTH',
+      event: meta.event,
+      entityType: 'users',
+      entityId: user.id,
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorRole: user.role,
+      targetUserId: user.id,
+      summary: meta.summary,
+      ...(meta.metadata ? { metadata: meta.metadata } : {}),
     });
     return { user: this.users.toPublic(user), tokens };
   }
 
   /**
-   * Emite el par de tokens JWT y registra auditoría para un inicio de sesión o alta vía OAuth.
+   * Emite el par de tokens JWT (o reto MFA si aplica) y registra auditoría para OAuth.
    */
   async issueOAuthSession(
     user: UserWithRole,
@@ -265,13 +349,24 @@ export class AuthService implements IAuthService {
       isNewUser: boolean;
       linkedExistingAccount: boolean;
     },
-  ): Promise<{ user: AuthUserView; tokens: AuthTokens }> {
+  ): Promise<AuthLoginResult> {
+    if (user.mfaEnabled) {
+      return this.issueMfaChallenge(user, {
+        flow: 'oauth',
+        provider: meta.provider,
+        isNewUser: meta.isNewUser,
+        linkedExistingAccount: meta.linkedExistingAccount,
+      });
+    }
+
     this.requestContext?.setActor({
       id: user.id,
       email: user.email,
       role: user.role,
     });
-    const tokens = await this.signTokensFor(user.id, user.email);
+    const tokens = await this.signTokensFor(user.id, user.email, {
+      tokenVersion: user.tokenVersion ?? 1,
+    });
     const publicUser = this.users.toPublic(user);
 
     await this.authEventLogs.logAuthEvent(
@@ -317,7 +412,7 @@ export class AuthService implements IAuthService {
       });
     }
 
-    return { user: publicUser, tokens };
+    return { user: publicUser, tokens, mfaRequired: false };
   }
 
   /**
@@ -372,17 +467,30 @@ export class AuthService implements IAuthService {
       throw new AppHttpException(ErrorCode.AUTH_TOKEN_INVALID);
     }
 
-    // Con la verificación de correo activa, una cuenta sin confirmar no puede
-    // renovar su sesión.
-    if (this.config.mail.verificationRequired) {
-      const user = await this.users.findById(payload.sub);
-      if (!user) {
+    // Con la verificación de correo activa o cuando el token incluye `tv`,
+    // validamos el estado actual del usuario antes de emitir el nuevo par.
+    let user: UserWithRole | null = null;
+    if (this.config.mail.verificationRequired || typeof payload.tv === 'number') {
+      user = await this.users.findById(payload.sub);
+      if (!user || (user.deletedAt !== undefined && user.deletedAt !== null)) {
         throw new AppHttpException(ErrorCode.AUTH_TOKEN_INVALID);
       }
-      this.assertEmailVerified(user);
+      if (this.config.mail.verificationRequired) {
+        this.assertEmailVerified(user);
+      }
+      if (typeof payload.tv === 'number' && (user.tokenVersion ?? 1) !== payload.tv) {
+        throw new AppHttpException(ErrorCode.AUTH_TOKEN_INVALID);
+      }
     }
 
-    const nextTokens = await this.signTokensFor(payload.sub, payload.email);
+    const nextTokens = await this.signTokensFor(payload.sub, payload.email, {
+      tokenVersion: user?.tokenVersion ?? payload.tv ?? 1,
+      fallbackDevice: {
+        ipAddress: storedToken.ipAddress ?? null,
+        userAgent: storedToken.userAgent ?? null,
+        deviceLabel: storedToken.deviceLabel ?? storedToken.name ?? null,
+      },
+    });
     await this.auditLogs?.logUpdate({
       module: 'auth',
       event: 'auth.token_refreshed',
@@ -445,7 +553,8 @@ export class AuthService implements IAuthService {
   }
 
   /**
-   * Cierra todas las sesiones activas del usuario revocando todos sus refresh tokens.
+   * Cierra todas las sesiones activas del usuario revocando sus refresh tokens e
+   * incrementando `token_version` para invalidar de inmediato sus access tokens.
    */
   async logoutAll(userId: number): Promise<void> {
     const now = new Date();
@@ -462,6 +571,7 @@ export class AuthService implements IAuthService {
         ),
       );
 
+    await this.users.incrementTokenVersion?.(userId);
     await this.authEventLogs.logAuthEvent('user_logout', userId);
     await this.auditLogs?.logUpdate({
       module: 'auth',
@@ -479,6 +589,109 @@ export class AuthService implements IAuthService {
         updatedAt: now,
       },
     });
+  }
+
+  /**
+   * Lista todas las sesiones activas (por dispositivo) del usuario autenticado.
+   */
+  async listSessions(
+    userId: number,
+    currentSessionId?: number,
+  ): Promise<{ sessions: AuthSessionSummary[] }> {
+    const now = new Date();
+    const rows = await this.db
+      .select({
+        id: authAccessTokens.id,
+        deviceLabel: authAccessTokens.deviceLabel,
+        name: authAccessTokens.name,
+        ipAddress: authAccessTokens.ipAddress,
+        userAgent: authAccessTokens.userAgent,
+        createdAt: authAccessTokens.createdAt,
+        lastUsedAt: authAccessTokens.lastUsedAt,
+        expiresAt: authAccessTokens.expiresAt,
+      })
+      .from(authAccessTokens)
+      .where(
+        and(
+          eq(authAccessTokens.tokenableId, userId),
+          eq(authAccessTokens.type, 'refresh'),
+          isNull(authAccessTokens.deletedAt),
+          gt(authAccessTokens.expiresAt, now),
+        ),
+      );
+
+    const sessions: AuthSessionSummary[] = rows.map((row) => ({
+      id: row.id,
+      deviceLabel: row.deviceLabel ?? row.name ?? parseDeviceLabel(row.userAgent),
+      ipAddress: row.ipAddress ?? null,
+      userAgent: row.userAgent ?? null,
+      createdAt: row.createdAt ?? null,
+      lastUsedAt: row.lastUsedAt ?? row.createdAt ?? null,
+      expiresAt: row.expiresAt ?? null,
+      isCurrent: currentSessionId !== undefined && row.id === currentSessionId,
+    }));
+
+    sessions.sort((a, b) => {
+      if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+      const timeA = (a.lastUsedAt ?? a.createdAt)?.getTime() ?? 0;
+      const timeB = (b.lastUsedAt ?? b.createdAt)?.getTime() ?? 0;
+      return timeB - timeA;
+    });
+
+    return { sessions };
+  }
+
+  /**
+   * Revoca de forma remota e inmediata una sesión individual perteneciente al usuario.
+   */
+  async revokeSession(
+    userId: number,
+    sessionId: number,
+    currentSessionId?: number,
+  ): Promise<AuthSessionRevokedResult> {
+    const now = new Date();
+    const [revoked] = await this.db
+      .update(authAccessTokens)
+      .set({
+        deletedAt: now,
+        updatedAt: now,
+        abilities: JSON.stringify(['revoked']),
+      })
+      .where(
+        and(
+          eq(authAccessTokens.id, sessionId),
+          eq(authAccessTokens.tokenableId, userId),
+          eq(authAccessTokens.type, 'refresh'),
+          isNull(authAccessTokens.deletedAt),
+          gt(authAccessTokens.expiresAt, now),
+        ),
+      )
+      .returning({ id: authAccessTokens.id });
+
+    if (!revoked) {
+      throw new AppHttpException(ErrorCode.RESOURCE_NOT_FOUND, { resource: 'Session' });
+    }
+
+    const isCurrentSession = currentSessionId !== undefined && revoked.id === currentSessionId;
+    await this.authEventLogs.logAuthEvent('user_logout', userId);
+    await this.auditLogs?.logUpdate({
+      module: 'auth',
+      event: 'auth.session_revoked',
+      entityType: 'auth_access_tokens',
+      entityId: revoked.id,
+      actorUserId: userId,
+      targetUserId: userId,
+      summary: `User #${userId} revoked session #${revoked.id}`,
+      beforeState: { id: revoked.id, deletedAt: null },
+      afterState: { id: revoked.id, deletedAt: now, updatedAt: now, revoked: true },
+      metadata: { isCurrentSession },
+    });
+
+    return {
+      revoked: true,
+      sessionId: revoked.id,
+      isCurrentSession,
+    };
   }
 
   /**
@@ -510,7 +723,9 @@ export class AuthService implements IAuthService {
     if (!user) {
       throw new AppHttpException(ErrorCode.AUTH_UNAUTHORIZED);
     }
-    const tokens = await this.signTokensFor(user.id, user.email);
+    const tokens = await this.signTokensFor(user.id, user.email, {
+      tokenVersion: user.tokenVersion ?? 1,
+    });
     this.requestContext?.setActor({
       id: user.id,
       email: user.email,
@@ -734,29 +949,82 @@ export class AuthService implements IAuthService {
   }
 
   /**
-   * Firma el par access/refresh token y almacena el hash del refresh token para rotación.
+   * Firma el par access/refresh token, persiste metadatos de dispositivo y el hash
+   * del refresh token para rotación e incluye `sid` y `tv` en los JWT emitidos.
    */
-  private async signTokensFor(userId: number, email: string): Promise<AuthTokens> {
-    const accessToken = await this.jwt.signAsync(
-      { sub: userId, email, type: 'access' } satisfies JwtPayload,
-      { expiresIn: this.accessTtl as `${number}${'s' | 'm' | 'h' | 'd'}` },
-    );
+  private async signTokensFor(
+    userId: number,
+    email: string,
+    options?: {
+      tokenVersion?: number;
+      fallbackDevice?: {
+        ipAddress?: string | null;
+        userAgent?: string | null;
+        deviceLabel?: string | null;
+      };
+    },
+  ): Promise<AuthTokens> {
+    const tokenVersion = options?.tokenVersion ?? 1;
+    const ctx = this.requestContext?.get();
+    const ipAddress =
+      sanitizeIpAddress(ctx?.ipAddress) ?? sanitizeIpAddress(options?.fallbackDevice?.ipAddress);
+    const userAgent =
+      sanitizeUserAgent(ctx?.userAgent) ?? sanitizeUserAgent(options?.fallbackDevice?.userAgent);
+    const deviceLabel =
+      (userAgent ? parseDeviceLabel(userAgent) : options?.fallbackDevice?.deviceLabel) ??
+      'Dispositivo desconocido';
+
     const refreshToken = await this.jwt.signAsync(
-      { sub: userId, email, type: 'refresh', jti: randomUUID() } satisfies JwtPayload,
+      {
+        sub: userId,
+        email,
+        type: 'refresh',
+        jti: randomUUID(),
+        tv: tokenVersion,
+      } satisfies JwtPayload,
       { expiresIn: this.refreshTtl as `${number}${'s' | 'm' | 'h' | 'd'}` },
     );
     const now = new Date();
     const expiresAt = new Date(now.getTime() + ttlToMilliseconds(this.refreshTtl));
 
-    await this.db.insert(authAccessTokens).values({
+    const insertBuilder = this.db.insert(authAccessTokens).values({
       tokenableId: userId,
       type: 'refresh',
+      name: deviceLabel,
       hash: createHash('sha256').update(refreshToken).digest('hex'),
       abilities: JSON.stringify(['refresh']),
+      ipAddress,
+      userAgent,
+      deviceLabel,
       createdAt: now,
       updatedAt: now,
+      lastUsedAt: now,
       expiresAt,
     });
+
+    const insertedRows =
+      typeof (insertBuilder as { returning?: unknown }).returning === 'function'
+        ? await (
+            insertBuilder as {
+              returning: (fields: unknown) => Promise<Array<{ id: number }>>;
+            }
+          ).returning({ id: authAccessTokens.id })
+        : await (insertBuilder as unknown as Promise<unknown>).then(
+            () => [] as Array<{ id: number }>,
+          );
+    const sessionId = Array.isArray(insertedRows) ? insertedRows[0]?.id : undefined;
+
+    const accessToken = await this.jwt.signAsync(
+      {
+        sub: userId,
+        email,
+        type: 'access',
+        ...(sessionId !== undefined ? { sid: sessionId } : {}),
+        tv: tokenVersion,
+      } satisfies JwtPayload,
+      { expiresIn: this.accessTtl as `${number}${'s' | 'm' | 'h' | 'd'}` },
+    );
+
     return {
       accessToken,
       refreshToken,

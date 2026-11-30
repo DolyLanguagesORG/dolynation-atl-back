@@ -3,6 +3,7 @@ import {
   roles,
   users,
   userOAuthAccounts,
+  userMfaBackupCodes,
   authAccessTokens,
   authEmailTokens,
   accessRequests,
@@ -29,6 +30,7 @@ export const rolesRelations = relations(roles, ({ many }) => ({
 export const usersRelations = relations(users, ({ one, many }) => ({
   role: one(roles, { fields: [users.roleId], references: [roles.id] }),
   oauthAccounts: many(userOAuthAccounts),
+  mfaBackupCodes: many(userMfaBackupCodes),
   readings: many(readings),
   explanations: many(readingExplanations),
   accessTokens: many(authAccessTokens),
@@ -215,4 +217,9 @@ export const billingPaymentsRelations = relations(billingPayments, ({ one }) => 
 /** Relación de identidades externas OAuth vinculadas a su usuario propietario. */
 export const userOAuthAccountsRelations = relations(userOAuthAccounts, ({ one }) => ({
   user: one(users, { fields: [userOAuthAccounts.userId], references: [users.id] }),
+}));
+
+/** Relación de códigos de respaldo MFA con su usuario propietario. */
+export const userMfaBackupCodesRelations = relations(userMfaBackupCodes, ({ one }) => ({
+  user: one(users, { fields: [userMfaBackupCodes.userId], references: [users.id] }),
 }));

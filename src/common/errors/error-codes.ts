@@ -29,6 +29,11 @@ export enum ErrorCode {
   AUTH_OAUTH_ADMIN_FORBIDDEN = 'AUTH_OAUTH_ADMIN_FORBIDDEN',
   AUTH_OAUTH_PROVIDER_ERROR = 'AUTH_OAUTH_PROVIDER_ERROR',
   AUTH_OAUTH_STATE_INVALID = 'AUTH_OAUTH_STATE_INVALID',
+  AUTH_MFA_INVALID_CODE = 'AUTH_MFA_INVALID_CODE',
+  AUTH_MFA_CHALLENGE_INVALID = 'AUTH_MFA_CHALLENGE_INVALID',
+  AUTH_MFA_ALREADY_ENABLED = 'AUTH_MFA_ALREADY_ENABLED',
+  AUTH_MFA_NOT_ENABLED = 'AUTH_MFA_NOT_ENABLED',
+  AUTH_MFA_SETUP_REQUIRED = 'AUTH_MFA_SETUP_REQUIRED',
 
   // === Recursos (4xx) ===
   RESOURCE_NOT_FOUND = 'RESOURCE_NOT_FOUND',
@@ -212,6 +217,31 @@ export const ErrorCatalog: Record<ErrorCode, ErrorMeta> = {
     ErrorCode.AUTH_OAUTH_STATE_INVALID,
     400,
     'The OAuth sign-in session expired or is invalid. Please try again.',
+  ),
+  [ErrorCode.AUTH_MFA_INVALID_CODE]: entry(
+    ErrorCode.AUTH_MFA_INVALID_CODE,
+    401,
+    'Invalid verification code. Please check your authenticator app or backup code and try again.',
+  ),
+  [ErrorCode.AUTH_MFA_CHALLENGE_INVALID]: entry(
+    ErrorCode.AUTH_MFA_CHALLENGE_INVALID,
+    401,
+    'The MFA verification challenge is invalid or has expired. Please sign in again.',
+  ),
+  [ErrorCode.AUTH_MFA_ALREADY_ENABLED]: entry(
+    ErrorCode.AUTH_MFA_ALREADY_ENABLED,
+    409,
+    'Multi-factor authentication is already enabled on this account.',
+  ),
+  [ErrorCode.AUTH_MFA_NOT_ENABLED]: entry(
+    ErrorCode.AUTH_MFA_NOT_ENABLED,
+    400,
+    'Multi-factor authentication is not enabled on this account.',
+  ),
+  [ErrorCode.AUTH_MFA_SETUP_REQUIRED]: entry(
+    ErrorCode.AUTH_MFA_SETUP_REQUIRED,
+    400,
+    'You must initiate MFA setup before confirming it.',
   ),
   [ErrorCode.RESOURCE_NOT_FOUND]: entry(
     ErrorCode.RESOURCE_NOT_FOUND,

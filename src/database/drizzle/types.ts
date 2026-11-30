@@ -3,6 +3,7 @@ import type {
   roles,
   users,
   userOAuthAccounts,
+  userMfaBackupCodes,
   userSettings,
   authAccessTokens,
   authEmailTokens,
@@ -34,6 +35,9 @@ export type NewUser = InferInsertModel<typeof users>;
 export type UserOAuthAccount = InferSelectModel<typeof userOAuthAccounts>;
 export type NewUserOAuthAccount = InferInsertModel<typeof userOAuthAccounts>;
 export type { OAuthProvider } from './schema';
+
+export type UserMfaBackupCode = InferSelectModel<typeof userMfaBackupCodes>;
+export type NewUserMfaBackupCode = InferInsertModel<typeof userMfaBackupCodes>;
 
 export type UserSettings = InferSelectModel<typeof userSettings>;
 export type NewUserSettings = InferInsertModel<typeof userSettings>;

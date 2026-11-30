@@ -31,16 +31,52 @@ export interface AuthenticatedUser {
   fullName: string;
 }
 
+/** Resultado de login o autenticación federada (puede requerir reto MFA antes de emitir sesión). */
+export interface AuthLoginResult {
+  user: AuthUserView;
+  tokens: AuthTokens | null;
+  mfaRequired: boolean;
+  mfaChallengeToken?: string;
+}
+
+/** Resumen público de una sesión activa por dispositivo para el usuario autenticado. */
+export interface AuthSessionSummary {
+  id: number;
+  deviceLabel: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: Date | null;
+  lastUsedAt: Date | null;
+  expiresAt: Date | null;
+  isCurrent: boolean;
+}
+
+/** Resultado al revocar de forma remota una sesión individual. */
+export interface AuthSessionRevokedResult {
+  revoked: boolean;
+  sessionId: number;
+  isCurrentSession: boolean;
+}
+
 /**
  * Contrato público para `AuthService`.
  * La implementación vive en `auth.service.ts`; esta interfaz facilita simularla en pruebas.
  */
 export interface IAuthService {
   register(input: RegisterDto): Promise<RegisterResult>;
-  login(input: LoginDto): Promise<{ user: AuthUserView; tokens: AuthTokens }>;
+  login(input: LoginDto): Promise<AuthLoginResult>;
   refresh(refreshToken: string): Promise<AuthTokens>;
   logout(userId: number, refreshToken: string): Promise<void>;
   logoutAll(userId: number): Promise<void>;
+  listSessions(
+    userId: number,
+    currentSessionId?: number,
+  ): Promise<{ sessions: AuthSessionSummary[] }>;
+  revokeSession(
+    userId: number,
+    sessionId: number,
+    currentSessionId?: number,
+  ): Promise<AuthSessionRevokedResult>;
   me(userId: number): Promise<AuthUserView>;
   verifyEmail(
     token: string,

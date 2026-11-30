@@ -24,6 +24,7 @@ describe('AuthService', () => {
       | 'toPublic'
       | 'updatePassword'
       | 'markEmailVerified'
+      | 'incrementTokenVersion'
     >
   >;
   let jwtService: jest.Mocked<Pick<JwtService, 'signAsync' | 'verifyAsync'>>;
@@ -55,6 +56,7 @@ describe('AuthService', () => {
     lastStreakDate: null,
     emailVerifiedAt: null,
     locale: 'es',
+    mfaEnabled: false,
     createdAt: new Date(),
   };
 
@@ -71,6 +73,10 @@ describe('AuthService', () => {
     stripeCustomerId: null,
     emailVerifiedAt: null as Date | null,
     locale: 'es',
+    tokenVersion: 1,
+    mfaEnabled: false,
+    mfaSecretEncrypted: null as string | null,
+    mfaEnabledAt: null as Date | null,
     createdAt: new Date(),
     updatedAt: null,
     deletedAt: null,
@@ -90,6 +96,7 @@ describe('AuthService', () => {
       toPublic: jest.fn(),
       updatePassword: jest.fn(),
       markEmailVerified: jest.fn().mockResolvedValue(undefined),
+      incrementTokenVersion: jest.fn().mockResolvedValue(2),
     };
 
     jwtService = {
@@ -116,6 +123,7 @@ describe('AuthService', () => {
 
     const configMock = {
       jwt: { accessTtl: '5m', refreshTtl: '30d' },
+      mfa: { encryptionKey: 'a'.repeat(64), issuer: 'DolyNation', challengeTtl: '5m' },
       get mail() {
         return {
           verificationRequired,
@@ -147,7 +155,7 @@ describe('AuthService', () => {
       usersService.findByEmailInsensitive.mockResolvedValue(null);
       usersService.create.mockResolvedValue(userRow);
       usersService.toPublic.mockReturnValue(publicUserFixture);
-      jwtService.signAsync.mockResolvedValueOnce('access.jwt').mockResolvedValueOnce('refresh.jwt');
+      jwtService.signAsync.mockResolvedValueOnce('refresh.jwt').mockResolvedValueOnce('access.jwt');
 
       const result = await service.register({
         email: 'a@b.c',
@@ -172,7 +180,7 @@ describe('AuthService', () => {
       usersService.findByEmailInsensitive.mockResolvedValue(null);
       usersService.create.mockResolvedValue(userRowFixture);
       usersService.toPublic.mockReturnValue(publicUserFixture);
-      jwtService.signAsync.mockResolvedValueOnce('access.jwt').mockResolvedValueOnce('refresh.jwt');
+      jwtService.signAsync.mockResolvedValueOnce('refresh.jwt').mockResolvedValueOnce('access.jwt');
 
       await service.register({ email: 'a@b.c', password: 'secret123', fullName: 'A B' });
 
@@ -188,7 +196,7 @@ describe('AuthService', () => {
       usersService.findByEmailInsensitive.mockResolvedValue(null);
       usersService.create.mockResolvedValue({ ...userRowFixture, locale: 'en' });
       usersService.toPublic.mockReturnValue(publicUserFixture);
-      jwtService.signAsync.mockResolvedValueOnce('access.jwt').mockResolvedValueOnce('refresh.jwt');
+      jwtService.signAsync.mockResolvedValueOnce('refresh.jwt').mockResolvedValueOnce('access.jwt');
 
       await service.register({
         email: 'a@b.c',
@@ -207,7 +215,7 @@ describe('AuthService', () => {
       usersService.findByEmailInsensitive.mockResolvedValue(null);
       usersService.create.mockResolvedValue(userRowFixture);
       usersService.toPublic.mockReturnValue(publicUserFixture);
-      jwtService.signAsync.mockResolvedValueOnce('access.jwt').mockResolvedValueOnce('refresh.jwt');
+      jwtService.signAsync.mockResolvedValueOnce('refresh.jwt').mockResolvedValueOnce('access.jwt');
       mailService.sendAccountConfirmation.mockRejectedValue(new Error('SMTP down'));
 
       const result = await service.register({
@@ -252,12 +260,13 @@ describe('AuthService', () => {
       usersService.findByEmailInsensitive.mockResolvedValue(userRowFixture);
       usersService.verifyPassword.mockResolvedValue(true);
       usersService.toPublic.mockReturnValue(publicUserFixture);
-      jwtService.signAsync.mockResolvedValueOnce('access.jwt').mockResolvedValueOnce('refresh.jwt');
+      jwtService.signAsync.mockResolvedValueOnce('refresh.jwt').mockResolvedValueOnce('access.jwt');
 
       const result = await service.login({ email: 'a@b.c', password: 'secret123' });
 
-      expect(result.tokens.accessToken).toBe('access.jwt');
-      expect(result.tokens.expiresIn).toBe(300);
+      expect(result.mfaRequired).toBe(false);
+      expect(result.tokens?.accessToken).toBe('access.jwt');
+      expect(result.tokens?.expiresIn).toBe(300);
       expect(authEventLogService.logAuthEvent).toHaveBeenCalledWith('user_login', 1);
     });
 
@@ -268,7 +277,7 @@ describe('AuthService', () => {
       usersService.findByEmailInsensitive.mockResolvedValue(userRowFixture);
       usersService.verifyPassword.mockResolvedValue(true);
       usersService.toPublic.mockReturnValue(publicUserFixture);
-      jwtService.signAsync.mockResolvedValueOnce('access.jwt').mockResolvedValueOnce('refresh.jwt');
+      jwtService.signAsync.mockResolvedValueOnce('refresh.jwt').mockResolvedValueOnce('access.jwt');
 
       await service.login({ email: 'a@b.c', password: 'secret123' });
 
@@ -381,11 +390,11 @@ describe('AuthService', () => {
       });
       usersService.verifyPassword.mockResolvedValue(true);
       usersService.toPublic.mockReturnValue(publicUserFixture);
-      jwtService.signAsync.mockResolvedValueOnce('access.jwt').mockResolvedValueOnce('refresh.jwt');
+      jwtService.signAsync.mockResolvedValueOnce('refresh.jwt').mockResolvedValueOnce('access.jwt');
 
       const result = await service.login({ email: 'a@b.c', password: 'secret123' });
 
-      expect(result.tokens.accessToken).toBe('access.jwt');
+      expect(result.tokens?.accessToken).toBe('access.jwt');
     });
 
     it('allows the login of an unverified account when the verification is not required', async () => {
@@ -396,11 +405,33 @@ describe('AuthService', () => {
       });
       usersService.verifyPassword.mockResolvedValue(true);
       usersService.toPublic.mockReturnValue(publicUserFixture);
-      jwtService.signAsync.mockResolvedValueOnce('access.jwt').mockResolvedValueOnce('refresh.jwt');
+      jwtService.signAsync.mockResolvedValueOnce('refresh.jwt').mockResolvedValueOnce('access.jwt');
 
       const result = await service.login({ email: 'a@b.c', password: 'secret123' });
 
-      expect(result.tokens.accessToken).toBe('access.jwt');
+      expect(result.tokens?.accessToken).toBe('access.jwt');
+    });
+
+    it('returns an MFA challenge instead of session tokens when mfaEnabled is true', async () => {
+      usersService.findByEmailInsensitive.mockResolvedValue({
+        ...userRowFixture,
+        mfaEnabled: true,
+        tokenVersion: 4,
+      });
+      usersService.verifyPassword.mockResolvedValue(true);
+      usersService.toPublic.mockReturnValue({ ...publicUserFixture, mfaEnabled: true });
+      jwtService.signAsync.mockResolvedValueOnce('mfa.challenge.jwt');
+
+      const result = await service.login({ email: 'a@b.c', password: 'secret123' });
+
+      expect(result.tokens).toBeNull();
+      expect(result.mfaRequired).toBe(true);
+      expect(result.mfaChallengeToken).toBe('mfa.challenge.jwt');
+      expect(jwtService.signAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ sub: 1, type: 'mfa_challenge', tv: 4 }),
+        expect.any(Object),
+      );
+      expect(db.insert).not.toHaveBeenCalled();
     });
   });
 
@@ -417,8 +448,8 @@ describe('AuthService', () => {
         type: 'refresh',
       });
       jwtService.signAsync
-        .mockResolvedValueOnce('new.access.jwt')
-        .mockResolvedValueOnce('new.refresh.jwt');
+        .mockResolvedValueOnce('new.refresh.jwt')
+        .mockResolvedValueOnce('new.access.jwt');
 
       await expect(service.refresh('valid.refresh.jwt')).rejects.toBeInstanceOf(AppHttpException);
       expect(jwtService.signAsync).not.toHaveBeenCalled();
@@ -459,8 +490,8 @@ describe('AuthService', () => {
         type: 'refresh',
       });
       jwtService.signAsync
-        .mockResolvedValueOnce('new.access.jwt')
-        .mockResolvedValueOnce('new.refresh.jwt');
+        .mockResolvedValueOnce('new.refresh.jwt')
+        .mockResolvedValueOnce('new.access.jwt');
 
       const result = await service.refresh(oldToken);
 
@@ -501,7 +532,7 @@ describe('AuthService', () => {
       expect(jwtService.verifyAsync).not.toHaveBeenCalled();
     });
 
-    it('invalidates all refresh tokens for the current user', async () => {
+    it('invalidates all refresh tokens for the current user and increments tokenVersion', async () => {
       const where = jest.fn().mockResolvedValue(undefined);
       const set = jest.fn().mockReturnValue({ where });
       db.update.mockReturnValue({ set });
@@ -516,6 +547,114 @@ describe('AuthService', () => {
         }),
       );
       expect(where).toHaveBeenCalled();
+      expect(usersService.incrementTokenVersion).toHaveBeenCalledWith(1);
+    });
+  });
+
+  describe('sessions management', () => {
+    it('lists active sessions sorted with isCurrent first', async () => {
+      const older = new Date('2026-11-28T10:00:00Z');
+      const newer = new Date('2026-11-30T10:00:00Z');
+      const expires = new Date('2026-12-30T10:00:00Z');
+      db.select.mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([
+            {
+              id: 10,
+              deviceLabel: 'Firefox en Linux',
+              name: 'Firefox en Linux',
+              ipAddress: '198.51.100.2',
+              userAgent: 'Firefox/132.0',
+              createdAt: newer,
+              lastUsedAt: newer,
+              expiresAt: expires,
+            },
+            {
+              id: 5,
+              deviceLabel: null,
+              name: null,
+              ipAddress: '203.0.113.5',
+              userAgent: 'Chrome/131.0 Windows',
+              createdAt: older,
+              lastUsedAt: older,
+              expiresAt: expires,
+            },
+          ]),
+        }),
+      });
+
+      const res = await service.listSessions(1, 5);
+      expect(res.sessions).toHaveLength(2);
+      expect(res.sessions[0]).toMatchObject({
+        id: 5,
+        isCurrent: true,
+        deviceLabel: 'Chrome en Windows',
+      });
+      expect(res.sessions[1]).toMatchObject({
+        id: 10,
+        isCurrent: false,
+      });
+    });
+
+    it('revokes a specific session or throws RESOURCE_NOT_FOUND when not found', async () => {
+      const returning = jest.fn();
+      db.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ returning }),
+        }),
+      });
+
+      returning.mockResolvedValueOnce([{ id: 12 }]);
+      const revoked = await service.revokeSession(1, 12, 5);
+      expect(revoked).toEqual({ revoked: true, sessionId: 12, isCurrentSession: false });
+
+      returning.mockResolvedValueOnce([]);
+      const err = await service.revokeSession(1, 999, 5).then(
+        () => null,
+        (caught: unknown) => caught as AppHttpException,
+      );
+      expect(err?.getResponse()).toMatchObject({ code: ErrorCode.RESOURCE_NOT_FOUND });
+    });
+
+    it('rejects refresh when tokenVersion does not match the current user version', async () => {
+      const oldToken = 'stale.refresh.jwt';
+      const activeToken = {
+        id: 7,
+        tokenableId: 1,
+        type: 'refresh',
+        hash: createHash('sha256').update(oldToken).digest('hex'),
+        abilities: '["refresh"]',
+        createdAt: new Date(),
+        updatedAt: null,
+        lastUsedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+        deletedAt: null,
+        name: null,
+      };
+      db.select.mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([activeToken]) }),
+        }),
+      });
+      db.update.mockReturnValue({
+        set: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ returning: jest.fn().mockResolvedValue([{ id: 7 }]) }),
+        }),
+      });
+      jwtService.verifyAsync.mockResolvedValue({
+        sub: 1,
+        email: 'a@b.c',
+        type: 'refresh',
+        tv: 1,
+      });
+      usersService.findById.mockResolvedValue({ ...userRowFixture, tokenVersion: 2 });
+
+      const err = await service.refresh(oldToken).then(
+        () => null,
+        (caught: unknown) => caught as AppHttpException,
+      );
+      expect(err?.getResponse()).toMatchObject({ code: ErrorCode.AUTH_TOKEN_INVALID });
+      expect(jwtService.signAsync).not.toHaveBeenCalled();
     });
   });
 
@@ -548,8 +687,8 @@ describe('AuthService', () => {
         emailVerifiedAt: verifiedAt,
       });
       jwtService.signAsync
-        .mockResolvedValueOnce('verify.access')
-        .mockResolvedValueOnce('verify.refresh');
+        .mockResolvedValueOnce('verify.refresh')
+        .mockResolvedValueOnce('verify.access');
 
       const result = await service.verifyEmail('token-en-claro');
 

@@ -14,6 +14,7 @@ export interface AuthUser {
   email: string;
   fullName: string;
   role?: UserRole;
+  sessionId?: number;
 }
 
 /** Decorador de parámetro para leer al usuario autenticado (o un campo suyo) desde la petición. */

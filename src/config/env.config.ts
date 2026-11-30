@@ -113,6 +113,17 @@ export class AppConfigService {
     };
   }
 
+  /** Configuración para autenticación multifactor (TOTP RFC 6238). */
+  get mfa(): { encryptionKey: string; issuer: string; challengeTtl: string } {
+    return {
+      encryptionKey:
+        optionalTrimmedString(this.config.get('MFA_ENCRYPTION_KEY', { infer: true })) ??
+        this.jwt.secret,
+      issuer: 'DolyNation',
+      challengeTtl: '5m',
+    };
+  }
+
   // ===== Autenticación externa OAuth 2.0 / OIDC =====
   /** Resuelve la configuración pública y privada disponible para OAuth de Google. */
   get oauth(): {

@@ -774,7 +774,7 @@ describe('Subscription, Language Plans, Multi-Device & 4-Language Dynamic Flows 
       .expect(201);
   });
 
-  it('Test 6: after logout-all, second device access token only works until expiry and cannot refresh session', async () => {
+  it('Test 6: after logout-all, all device access and refresh tokens are invalidated immediately', async () => {
     const reg = await registerUser('test6-logout-all');
     await selectPlan(reg.tokens.accessToken, 'dolly');
 
@@ -800,13 +800,18 @@ describe('Subscription, Language Plans, Multi-Device & 4-Language Dynamic Flows 
       .set('Authorization', `Bearer ${reg.tokens.accessToken}`)
       .expect(200);
 
-    // El access token corto aún vigente del Dispositivo B sigue siendo aceptado hasta expirar
+    // Al incrementar token_version, tanto Dispositivo B como Dispositivo A pierden acceso de inmediato
     await supertest(app.getHttpServer())
       .get('/api/v1/auth/me')
       .set('Authorization', `Bearer ${deviceBTokens.accessToken}`)
-      .expect(200);
+      .expect(401);
 
-    // Pero ni Dispositivo A ni Dispositivo B pueden refrescar la sesión
+    await supertest(app.getHttpServer())
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${reg.tokens.accessToken}`)
+      .expect(401);
+
+    // Y ni Dispositivo A ni Dispositivo B pueden refrescar la sesión
     const refreshB = await supertest(app.getHttpServer())
       .post('/api/v1/auth/refresh')
       .send({ refreshToken: deviceBTokens.refreshToken })

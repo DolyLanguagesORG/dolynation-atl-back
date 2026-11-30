@@ -17,6 +17,10 @@ describe('UsersService', () => {
     lastStreakDate: '2026-10-17',
     emailVerifiedAt: null,
     locale: 'es',
+    tokenVersion: 1,
+    mfaEnabled: false,
+    mfaSecretEncrypted: null,
+    mfaEnabledAt: null,
     createdAt: new Date('2026-10-01T00:00:00Z'),
     updatedAt: null,
     deletedAt: null,
@@ -316,5 +320,19 @@ describe('UsersService', () => {
     const found = await service.findByEmailInsensitive(' A@B.C ');
     expect(found?.id).toBe(42);
     expect(dbMock.select).toHaveBeenCalledTimes(1);
+  });
+
+  it('increments tokenVersion atomically and exposes mfaEnabled in toPublic', async () => {
+    dbMock.update.mockReturnValue({
+      set: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          returning: jest.fn().mockResolvedValue([{ tokenVersion: 5 }]),
+        }),
+      }),
+    });
+
+    const nextVersion = await service.incrementTokenVersion(42);
+    expect(nextVersion).toBe(5);
+    expect(service.toPublic({ ...baseUser, mfaEnabled: true }).mfaEnabled).toBe(true);
   });
 });

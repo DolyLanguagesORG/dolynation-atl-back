@@ -39,6 +39,10 @@ describe('AuthOAuthService', () => {
     lastStreakDate: null,
     emailVerifiedAt: new Date('2026-11-20T00:00:00Z'),
     locale: 'es',
+    tokenVersion: 1,
+    mfaEnabled: false,
+    mfaSecretEncrypted: null,
+    mfaEnabledAt: null,
     createdAt: new Date('2026-11-20T00:00:00Z'),
     updatedAt: null,
     deletedAt: null,
@@ -148,9 +152,11 @@ describe('AuthOAuthService', () => {
         lastStreakDate: null,
         emailVerifiedAt: studentUser.emailVerifiedAt,
         locale: 'es',
+        mfaEnabled: false,
         createdAt: studentUser.createdAt,
       },
       tokens: { accessToken: 'a.jwt', refreshToken: 'r.jwt', expiresIn: 300 },
+      mfaRequired: false,
     });
 
     const result = await service.exchangeCode('google', exchangeInput);
@@ -195,9 +201,11 @@ describe('AuthOAuthService', () => {
         lastStreakDate: null,
         emailVerifiedAt: studentUser.emailVerifiedAt,
         locale: 'es',
+        mfaEnabled: false,
         createdAt: studentUser.createdAt,
       },
       tokens: { accessToken: 'a.jwt', refreshToken: 'r.jwt', expiresIn: 300 },
+      mfaRequired: false,
     });
 
     const result = await service.exchangeCode('google', exchangeInput);
@@ -304,5 +312,42 @@ describe('AuthOAuthService', () => {
       );
 
     expect(err?.getResponse()).toMatchObject({ code: ErrorCode.AUTH_OAUTH_ADMIN_FORBIDDEN });
+  });
+
+  it('propagates mfaRequired challenge when linked OAuth user has MFA enabled', async () => {
+    const mfaStudent: UserWithRole = { ...studentUser, mfaEnabled: true };
+    mockSelectOAuthLink([
+      {
+        id: 5,
+        userId: mfaStudent.id,
+        provider: 'google',
+        providerUserId: 'google-sub-1',
+        providerEmail: mfaStudent.email,
+      },
+    ]);
+    usersService.findById.mockResolvedValue(mfaStudent);
+    authService.issueOAuthSession.mockResolvedValue({
+      user: {
+        id: mfaStudent.id,
+        email: mfaStudent.email,
+        fullName: mfaStudent.fullName,
+        role: 'student',
+        subscriptionTier: null,
+        currentStreak: 0,
+        lastStreakDate: null,
+        emailVerifiedAt: mfaStudent.emailVerifiedAt,
+        locale: 'es',
+        mfaEnabled: true,
+        createdAt: mfaStudent.createdAt,
+      },
+      tokens: null,
+      mfaRequired: true,
+      mfaChallengeToken: 'mfa.challenge.jwt',
+    });
+
+    const result = await service.exchangeCode('google', exchangeInput);
+    expect(result.tokens).toBeNull();
+    expect(result.mfaRequired).toBe(true);
+    expect(result.mfaChallengeToken).toBe('mfa.challenge.jwt');
   });
 });

@@ -66,6 +66,12 @@ export class ProfileResponseDto {
   locale!: string;
 
   @ApiProperty({
+    example: false,
+    description: 'Indica si la autenticación multifactor (TOTP) está activada en la cuenta',
+  })
+  mfaEnabled!: boolean;
+
+  @ApiProperty({
     type: [String],
     example: ['es', 'en'],
     description:
