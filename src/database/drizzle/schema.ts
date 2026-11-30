@@ -70,6 +70,16 @@ export const users = pgTable(
     mfaSecretEncrypted: text('mfa_secret_encrypted'),
     /** Marca temporal de activación de MFA. */
     mfaEnabledAt: timestamp('mfa_enabled_at', { withTimezone: false }),
+    /** Clave de pregunta secreta configurada para recuperación de contraseña. */
+    securityQuestion: varchar('security_question', { length: 80 }),
+    /** Hash Argon2id de la respuesta secreta normalizada. */
+    securityAnswerHash: varchar('security_answer_hash', { length: 255 }),
+    /** Última fecha de actualización de la pregunta secreta. */
+    securityQuestionUpdatedAt: timestamp('security_question_updated_at', { withTimezone: false }),
+    /** Teléfono en formato E.164 verificado para recuperación por SMS / llamada. */
+    phoneE164: varchar('phone_e164', { length: 20 }),
+    /** Fecha en que el teléfono fue verificado mediante OTP. */
+    phoneVerifiedAt: timestamp('phone_verified_at', { withTimezone: false }),
     createdAt: timestamp('created_at', { withTimezone: false }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: false }),
     deletedAt: timestamp('deleted_at', { withTimezone: false }),
@@ -80,6 +90,9 @@ export const users = pgTable(
     stripeCustomerIdUnique: uniqueIndex('uq_users_stripe_customer_id')
       .on(table.stripeCustomerId)
       .where(sql`stripe_customer_id IS NOT NULL`),
+    phoneE164Idx: index('idx_users_phone_e164')
+      .on(table.phoneE164)
+      .where(sql`phone_e164 IS NOT NULL`),
   }),
 );
 
@@ -200,6 +213,53 @@ export const authEmailTokens = pgTable(
   (table) => ({
     hashUnique: uniqueIndex('uq_auth_email_tokens_hash').on(table.tokenHash),
     userTypeIndex: index('idx_auth_email_tokens_user_type').on(table.userId, table.type),
+  }),
+);
+
+/** Propósito del código OTP de recuperación telefónica. */
+export type RecoveryOtpPurpose = 'phone_verify' | 'password_reset';
+
+/** Canal de entrega telefónica de recuperación de contraseña. */
+export type RecoveryOtpChannel = 'sms' | 'voice';
+
+/**
+ * Códigos OTP de un solo uso para verificación de teléfono y recuperación de contraseña
+ * por SMS o llamada telefónica. Se almacena únicamente el hash SHA-256 del código.
+ */
+export const authRecoveryOtps = pgTable(
+  'auth_recovery_otps',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    purpose: varchar('purpose', { length: 30 }).$type<RecoveryOtpPurpose>().notNull(),
+    channel: varchar('channel', { length: 20 }).$type<RecoveryOtpChannel>().notNull(),
+    targetPhoneE164: varchar('target_phone_e164', { length: 20 }).notNull(),
+    codeHash: varchar('code_hash', { length: 64 }).notNull(),
+    provider: varchar('provider', { length: 20 }).notNull().default('mock'),
+    providerRef: varchar('provider_ref', { length: 120 }),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    expiresAt: timestamp('expires_at', { withTimezone: false }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: false }),
+    createdAt: timestamp('created_at', { withTimezone: false }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userPurposeIdx: index('idx_auth_recovery_otps_user_purpose').on(
+      table.userId,
+      table.purpose,
+      table.createdAt,
+    ),
+    expiresAtIdx: index('idx_auth_recovery_otps_expires_at').on(table.expiresAt),
+    purposeCheck: check(
+      'auth_recovery_otps_purpose_check',
+      sql`${table.purpose} IN ('phone_verify', 'password_reset')`,
+    ),
+    channelCheck: check(
+      'auth_recovery_otps_channel_check',
+      sql`${table.channel} IN ('sms', 'voice')`,
+    ),
   }),
 );
 
@@ -898,6 +958,7 @@ export const schema = {
   userSettings,
   authAccessTokens,
   authEmailTokens,
+  authRecoveryOtps,
   accessRequests,
   readings,
   readingExplanations,

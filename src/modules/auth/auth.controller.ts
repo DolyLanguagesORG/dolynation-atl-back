@@ -38,6 +38,10 @@ import {
   OAuthAuthResponseDto,
   OAuthProvidersResponseDto,
   PasswordUpdatedDto,
+  RecoveryPhoneCodeSentDto,
+  RecoveryPublicOptionsDto,
+  RecoveryResetTokenDto,
+  RecoveryStatusDto,
   RegisterResponseDto,
 } from '../../common/types/api-response.dto';
 import {
@@ -47,6 +51,7 @@ import {
 } from '../../common/types/api-envelope.decorators';
 import { AuthService } from './auth.service';
 import { AuthMfaService } from './mfa/auth-mfa.service';
+import { AuthRecoveryService } from './recovery/auth-recovery.service';
 import { AuthOAuthService } from './oauth/auth-oauth.service';
 import {
   RegisterDto,
@@ -61,6 +66,16 @@ import {
   MfaVerifyChallengeDto,
   MfaDisableDto,
 } from './dto/auth.dto';
+import {
+  ConfirmPhoneEnrollmentDto,
+  RecoveryCurrentPasswordDto,
+  RecoveryOptionsQueryDto,
+  RequestPhoneRecoveryDto,
+  SetSecurityQuestionDto,
+  StartPhoneEnrollmentDto,
+  VerifyPhoneRecoveryDto,
+  VerifySecurityQuestionDto,
+} from './dto/recovery.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { AllowWithoutSubscription } from '../../common/decorators/allow-without-subscription.decorator';
 import { AllowAdminSession } from '../../common/decorators/admin-only.decorator';
@@ -80,6 +95,7 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly oauth: AuthOAuthService,
     private readonly mfa: AuthMfaService,
+    private readonly recovery: AuthRecoveryService,
   ) {}
 
   /**
@@ -514,6 +530,225 @@ export class AuthController {
     const result = await this.mfa.disable(current.id, dto.code, dto.password);
     return apiOk('MFA disabled', result);
   }
+
+  /**
+   * Devuelve el estado de configuración de recuperación de contraseña de la cuenta autenticada.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Get('recovery/status')
+  @ApiOperation({ summary: 'Get account password recovery configuration status' })
+  @ApiOkResponseOf(RecoveryStatusDto)
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid authentication', type: ApiErrorDto })
+  async getRecoveryStatus(
+    @CurrentUser() current: AuthUser,
+  ): Promise<ApiResponse<RecoveryStatusDto>> {
+    const result = await this.recovery.getStatus(current.id);
+    return apiOk('Recovery status', result);
+  }
+
+  /**
+   * Configura o actualiza la pregunta secreta de recuperación tras validar la contraseña actual.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Post('recovery/security-question')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Configure or update account password recovery security question' })
+  @ApiOkResponseOf(RecoveryStatusDto)
+  @ApiBadRequestResponse({ description: 'Validation error', type: ApiErrorDto })
+  @ApiUnauthorizedResponse({ description: 'Invalid current password', type: ApiErrorDto })
+  @ApiForbiddenResponse({
+    description: 'Password recovery is unavailable for OAuth-only accounts',
+    type: ApiErrorDto,
+  })
+  async setRecoverySecurityQuestion(
+    @CurrentUser() current: AuthUser,
+    @Body() dto: SetSecurityQuestionDto,
+  ): Promise<ApiResponse<RecoveryStatusDto>> {
+    const result = await this.recovery.setSecurityQuestion(current.id, dto);
+    return apiOk('Security question updated', result);
+  }
+
+  /**
+   * Elimina la pregunta secreta configurada tras validar la contraseña vigente.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Post('recovery/security-question/remove')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Remove configured password recovery security question' })
+  @ApiOkResponseOf(RecoveryStatusDto)
+  @ApiUnauthorizedResponse({ description: 'Invalid current password', type: ApiErrorDto })
+  async removeRecoverySecurityQuestion(
+    @CurrentUser() current: AuthUser,
+    @Body() dto: RecoveryCurrentPasswordDto,
+  ): Promise<ApiResponse<RecoveryStatusDto>> {
+    const result = await this.recovery.removeSecurityQuestion(current.id, dto.currentPassword);
+    return apiOk('Security question removed', result);
+  }
+
+  /**
+   * Envía un código OTP por SMS o llamada telefónica para verificar y vincular un número de recuperación.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @RateLimitByIp({ action: 'auth_recovery_phone_enroll', maxRequests: 10, windowMs: 15 * 60_000 })
+  @Post('recovery/phone/start')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send SMS or voice OTP to verify a recovery phone number' })
+  @ApiOkResponseOf(RecoveryPhoneCodeSentDto)
+  @ApiBadRequestResponse({ description: 'Validation error', type: ApiErrorDto })
+  @ApiUnauthorizedResponse({ description: 'Invalid current password', type: ApiErrorDto })
+  @ApiBadGatewayResponse({
+    description: 'Upstream phone delivery provider error',
+    type: ApiErrorDto,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Phone recovery channels are not enabled',
+    type: ApiErrorDto,
+  })
+  async startPhoneEnrollment(
+    @CurrentUser() current: AuthUser,
+    @Body() dto: StartPhoneEnrollmentDto,
+  ): Promise<ApiResponse<RecoveryPhoneCodeSentDto>> {
+    const result = await this.recovery.startPhoneEnrollment(current.id, dto);
+    return apiOk('Phone verification code sent', result);
+  }
+
+  /**
+   * Confirma el código OTP de verificación y guarda el número telefónico verificado.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @RateLimitByIp({ action: 'auth_recovery_phone_confirm', maxRequests: 15, windowMs: 15 * 60_000 })
+  @Post('recovery/phone/confirm')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify OTP code and save recovery phone number' })
+  @ApiOkResponseOf(RecoveryStatusDto)
+  @ApiUnauthorizedResponse({ description: 'Invalid or expired OTP code', type: ApiErrorDto })
+  async confirmPhoneEnrollment(
+    @CurrentUser() current: AuthUser,
+    @Body() dto: ConfirmPhoneEnrollmentDto,
+  ): Promise<ApiResponse<RecoveryStatusDto>> {
+    const result = await this.recovery.confirmPhoneEnrollment(current.id, dto.code);
+    return apiOk('Recovery phone verified', result);
+  }
+
+  /**
+   * Elimina el teléfono verificado de recuperación tras validar la contraseña vigente.
+   */
+  @ApiBearerAuth('access-token')
+  @AllowWithoutSubscription()
+  @AllowAdminSession()
+  @Post('recovery/phone/remove')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Remove verified recovery phone number' })
+  @ApiOkResponseOf(RecoveryStatusDto)
+  @ApiUnauthorizedResponse({ description: 'Invalid current password', type: ApiErrorDto })
+  async removeRecoveryPhone(
+    @CurrentUser() current: AuthUser,
+    @Body() dto: RecoveryCurrentPasswordDto,
+  ): Promise<ApiResponse<RecoveryStatusDto>> {
+    const result = await this.recovery.removePhone(current.id, dto.currentPassword);
+    return apiOk('Recovery phone removed', result);
+  }
+
+  /**
+   * Consulta qué canales adicionales de recuperación (pregunta secreta, SMS, llamada) tiene listos una cuenta.
+   */
+  @Public()
+  @RequireCaptcha(CAPTCHA_ACTIONS.FORGOT_PASSWORD)
+  @RateLimitByIp({ action: 'auth_recovery_options', maxRequests: 15, windowMs: 15 * 60_000 })
+  @Post('recovery/options')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Query available password recovery channels for an email address' })
+  @ApiOkResponseOf(RecoveryPublicOptionsDto)
+  @ApiBadRequestResponse({ description: 'Validation error', type: ApiErrorDto })
+  async getRecoveryOptions(
+    @Body() dto: RecoveryOptionsQueryDto,
+  ): Promise<ApiResponse<RecoveryPublicOptionsDto>> {
+    const result = await this.recovery.getRecoveryOptions(dto.email);
+    return apiOk('Recovery options resolved', result);
+  }
+
+  /**
+   * Verifica la respuesta a la pregunta secreta y devuelve un token temporal de restablecimiento.
+   */
+  @Public()
+  @RequireCaptcha(CAPTCHA_ACTIONS.FORGOT_PASSWORD)
+  @RateLimitByIp({
+    action: 'auth_recovery_question_verify',
+    maxRequests: 10,
+    windowMs: 15 * 60_000,
+  })
+  @Post('recovery/security-question/verify')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Verify security question answer and issue a short-lived password reset token',
+  })
+  @ApiOkResponseOf(RecoveryResetTokenDto)
+  @ApiBadRequestResponse({ description: 'Validation error', type: ApiErrorDto })
+  @ApiUnauthorizedResponse({ description: 'Invalid security question answer', type: ApiErrorDto })
+  async verifyRecoverySecurityQuestion(
+    @Body() dto: VerifySecurityQuestionDto,
+  ): Promise<ApiResponse<RecoveryResetTokenDto>> {
+    const result = await this.recovery.verifySecurityQuestion(dto.email, dto.answer);
+    return apiOk('Security answer verified', result);
+  }
+
+  /**
+   * Solicita un código OTP por SMS o llamada telefónica para restablecer la contraseña.
+   */
+  @Public()
+  @RequireCaptcha(CAPTCHA_ACTIONS.FORGOT_PASSWORD)
+  @RateLimitByIp({ action: 'auth_recovery_phone_request', maxRequests: 10, windowMs: 15 * 60_000 })
+  @Post('recovery/phone/request')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send SMS or voice OTP to reset a forgotten password' })
+  @ApiOkResponseOf(RecoveryPhoneCodeSentDto)
+  @ApiBadRequestResponse({ description: 'Validation error', type: ApiErrorDto })
+  @ApiBadGatewayResponse({
+    description: 'Upstream phone delivery provider error',
+    type: ApiErrorDto,
+  })
+  @ApiServiceUnavailableResponse({
+    description: 'Phone recovery channels are not enabled',
+    type: ApiErrorDto,
+  })
+  async requestPhoneRecoveryCode(
+    @Body() dto: RequestPhoneRecoveryDto,
+  ): Promise<ApiResponse<RecoveryPhoneCodeSentDto>> {
+    const result = await this.recovery.requestPhoneRecoveryCode(dto.email, dto.channel);
+    return apiOk('If eligible, a recovery verification code has been dispatched', result);
+  }
+
+  /**
+   * Verifica un código OTP recibido por SMS o llamada y emite un token de un solo uso para restablecer clave.
+   */
+  @Public()
+  @RequireCaptcha(CAPTCHA_ACTIONS.FORGOT_PASSWORD)
+  @RateLimitByIp({ action: 'auth_recovery_phone_verify', maxRequests: 15, windowMs: 15 * 60_000 })
+  @Post('recovery/phone/verify')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Verify SMS or voice OTP and issue a short-lived password reset token',
+  })
+  @ApiOkResponseOf(RecoveryResetTokenDto)
+  @ApiBadRequestResponse({ description: 'Validation error', type: ApiErrorDto })
+  @ApiUnauthorizedResponse({ description: 'Invalid or expired OTP code', type: ApiErrorDto })
+  async verifyPhoneRecoveryCode(
+    @Body() dto: VerifyPhoneRecoveryDto,
+  ): Promise<ApiResponse<RecoveryResetTokenDto>> {
+    const result = await this.recovery.verifyPhoneRecoveryCode(dto.email, dto.channel, dto.code);
+    return apiOk('Recovery code verified', result);
+  }
+
   /**
    * Devuelve el perfil público del usuario autenticado, sin exponer datos sensibles.
    */

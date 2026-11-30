@@ -182,6 +182,12 @@ jobs:
           CAPTCHA_ALLOWED_HOSTNAMES: ${{ vars.CAPTCHA_ALLOWED_HOSTNAMES }}
           CAPTCHA_FAIL_OPEN: ${{ vars.CAPTCHA_FAIL_OPEN }}
           CORS_ALLOWED_ORIGINS: ${{ vars.CORS_ALLOWED_ORIGINS }}
+          # Recuperación de contraseña por teléfono (SMS / llamada Twilio; en dev usa `mock` si no se configura Twilio).
+          RECOVERY_PHONE_PROVIDER: ${{ vars.RECOVERY_PHONE_PROVIDER || 'mock' }}
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_VERIFY_SERVICE_SID: ${{ vars.TWILIO_VERIFY_SERVICE_SID }}
+          TWILIO_FROM_NUMBER: ${{ vars.TWILIO_FROM_NUMBER }}
         run: |
           set -euo pipefail
           # El agente SSH se creo en el paso anterior, en otro shell: hay que
@@ -259,6 +265,11 @@ jobs:
             printf 'CAPTCHA_ALLOWED_HOSTNAMES=%s\n' "$CAPTCHA_ALLOWED_HOSTNAMES"
             printf 'CAPTCHA_FAIL_OPEN=%s\n' "$CAPTCHA_FAIL_OPEN"
             printf 'CORS_ALLOWED_ORIGINS=%s\n' "$CORS_ALLOWED_ORIGINS"
+            printf 'RECOVERY_PHONE_PROVIDER=%s\n' "$RECOVERY_PHONE_PROVIDER"
+            printf 'TWILIO_ACCOUNT_SID=%s\n' "$TWILIO_ACCOUNT_SID"
+            printf 'TWILIO_AUTH_TOKEN=%s\n' "$TWILIO_AUTH_TOKEN"
+            printf 'TWILIO_VERIFY_SERVICE_SID=%s\n' "$TWILIO_VERIFY_SERVICE_SID"
+            printf 'TWILIO_FROM_NUMBER=%s\n' "$TWILIO_FROM_NUMBER"
           } > /tmp/backend.env
           base64 -w0 /tmp/backend.env | ssh -i ~/.ssh/deploy_key \
             -p "${{ secrets.DEPLOY_PORT }}" \

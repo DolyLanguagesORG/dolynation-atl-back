@@ -34,6 +34,12 @@ export enum ErrorCode {
   AUTH_MFA_ALREADY_ENABLED = 'AUTH_MFA_ALREADY_ENABLED',
   AUTH_MFA_NOT_ENABLED = 'AUTH_MFA_NOT_ENABLED',
   AUTH_MFA_SETUP_REQUIRED = 'AUTH_MFA_SETUP_REQUIRED',
+  AUTH_RECOVERY_INVALID_ANSWER = 'AUTH_RECOVERY_INVALID_ANSWER',
+  AUTH_RECOVERY_OTP_INVALID = 'AUTH_RECOVERY_OTP_INVALID',
+  AUTH_RECOVERY_PHONE_NOT_CONFIGURED = 'AUTH_RECOVERY_PHONE_NOT_CONFIGURED',
+  AUTH_RECOVERY_CHANNEL_UNAVAILABLE = 'AUTH_RECOVERY_CHANNEL_UNAVAILABLE',
+  AUTH_RECOVERY_PROVIDER_ERROR = 'AUTH_RECOVERY_PROVIDER_ERROR',
+  AUTH_RECOVERY_SECURITY_QUESTION_NOT_CONFIGURED = 'AUTH_RECOVERY_SECURITY_QUESTION_NOT_CONFIGURED',
 
   // === Recursos (4xx) ===
   RESOURCE_NOT_FOUND = 'RESOURCE_NOT_FOUND',
@@ -242,6 +248,36 @@ export const ErrorCatalog: Record<ErrorCode, ErrorMeta> = {
     ErrorCode.AUTH_MFA_SETUP_REQUIRED,
     400,
     'You must initiate MFA setup before confirming it.',
+  ),
+  [ErrorCode.AUTH_RECOVERY_INVALID_ANSWER]: entry(
+    ErrorCode.AUTH_RECOVERY_INVALID_ANSWER,
+    401,
+    'The provided security answer does not match our records.',
+  ),
+  [ErrorCode.AUTH_RECOVERY_OTP_INVALID]: entry(
+    ErrorCode.AUTH_RECOVERY_OTP_INVALID,
+    401,
+    'The verification code is invalid, expired, or has exceeded maximum attempts.',
+  ),
+  [ErrorCode.AUTH_RECOVERY_PHONE_NOT_CONFIGURED]: entry(
+    ErrorCode.AUTH_RECOVERY_PHONE_NOT_CONFIGURED,
+    400,
+    'No verified recovery phone number is configured for this account.',
+  ),
+  [ErrorCode.AUTH_RECOVERY_CHANNEL_UNAVAILABLE]: entry(
+    ErrorCode.AUTH_RECOVERY_CHANNEL_UNAVAILABLE,
+    503,
+    'Phone recovery channel is not configured or available on this environment.',
+  ),
+  [ErrorCode.AUTH_RECOVERY_PROVIDER_ERROR]: entry(
+    ErrorCode.AUTH_RECOVERY_PROVIDER_ERROR,
+    502,
+    'Could not deliver the phone recovery verification code. Please try again shortly.',
+  ),
+  [ErrorCode.AUTH_RECOVERY_SECURITY_QUESTION_NOT_CONFIGURED]: entry(
+    ErrorCode.AUTH_RECOVERY_SECURITY_QUESTION_NOT_CONFIGURED,
+    400,
+    'No security question is configured for this account.',
   ),
   [ErrorCode.RESOURCE_NOT_FOUND]: entry(
     ErrorCode.RESOURCE_NOT_FOUND,
