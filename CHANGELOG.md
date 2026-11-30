@@ -11,6 +11,13 @@ un PR de release contra `develop` que sube la versión y escribe esta sección; 
 mergearlo se crean el tag anotado y la GitHub Release. Ver
 [`conventions/versioning.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/versioning.md).
 
+## [1.2.0](https://github.com/DolyLanguagesORG/dolynation-atl-back/compare/v1.1.0...v1.2.0) (2026-11-30)
+
+
+### Features
+
+* **auth:** agregar recuperacion de contrasena multi-canal ([#223](https://github.com/DolyLanguagesORG/dolynation-atl-back/issues/223)) ([d3afcbf](https://github.com/DolyLanguagesORG/dolynation-atl-back/commit/d3afcbf76224e6b0b338c65e384f74cc5ed95361))
+
 ## [1.1.0](https://github.com/DolyLanguagesORG/dolynation-atl-back/compare/v1.0.0...v1.1.0) (2026-11-30)
 
 

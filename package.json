@@ -1,6 +1,6 @@
 {
   "name": "dolynglish-backend",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Dolynglish backend API — NestJS 11 + Drizzle ORM + PostgreSQL",
   "license": "UNLICENSED",
   "private": true,
