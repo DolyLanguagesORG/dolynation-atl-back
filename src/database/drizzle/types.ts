@@ -7,6 +7,7 @@ import type {
   userSettings,
   authAccessTokens,
   authEmailTokens,
+  authRecoveryOtps,
   accessRequests,
   readings,
   readingExplanations,
@@ -47,6 +48,10 @@ export type NewAccessToken = InferInsertModel<typeof authAccessTokens>;
 
 export type AuthEmailToken = InferSelectModel<typeof authEmailTokens>;
 export type NewAuthEmailToken = InferInsertModel<typeof authEmailTokens>;
+
+export type AuthRecoveryOtp = InferSelectModel<typeof authRecoveryOtps>;
+export type NewAuthRecoveryOtp = InferInsertModel<typeof authRecoveryOtps>;
+export type { RecoveryOtpPurpose, RecoveryOtpChannel } from './schema';
 
 export type AccessRequest = InferSelectModel<typeof accessRequests>;
 export type NewAccessRequest = InferInsertModel<typeof accessRequests>;

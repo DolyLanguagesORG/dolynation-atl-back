@@ -94,11 +94,17 @@ describe('ErrorCatalog', () => {
       ErrorCode.AUTH_EMAIL_NOT_VERIFIED,
       ErrorCode.AUTH_EMAIL_TOKEN_INVALID,
       ErrorCode.AUTH_PASSWORD_LOGIN_NOT_ALLOWED,
+      ErrorCode.AUTH_RECOVERY_INVALID_ANSWER,
+      ErrorCode.AUTH_RECOVERY_OTP_INVALID,
+      ErrorCode.AUTH_RECOVERY_PHONE_NOT_CONFIGURED,
+      ErrorCode.AUTH_RECOVERY_SECURITY_QUESTION_NOT_CONFIGURED,
     ];
     for (const code of authCodes) {
       expect(ErrorCatalog[code].status).toBeGreaterThanOrEqual(400);
       expect(ErrorCatalog[code].status).toBeLessThan(500);
     }
+    expect(ErrorCatalog[ErrorCode.AUTH_RECOVERY_CHANNEL_UNAVAILABLE].status).toBe(503);
+    expect(ErrorCatalog[ErrorCode.AUTH_RECOVERY_PROVIDER_ERROR].status).toBe(502);
   });
 
   it('INTERNAL_ERROR maps to 500', () => {

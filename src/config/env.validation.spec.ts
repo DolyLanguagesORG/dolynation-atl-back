@@ -490,4 +490,57 @@ describe('validateEnv', () => {
       expect(() => validateEnv({ ...base, READING_CACHE_TTL_SECONDS: '1.5' })).toThrow();
     });
   });
+
+  describe('RECOVERY_PHONE_PROVIDER y configuracion Twilio', () => {
+    it('usa mock por defecto y acepta disabled sin credenciales de Twilio', () => {
+      expect(validateEnv(base).RECOVERY_PHONE_PROVIDER).toBe('mock');
+      expect(validateEnv({ ...base, RECOVERY_PHONE_PROVIDER: '' }).RECOVERY_PHONE_PROVIDER).toBe(
+        'mock',
+      );
+      expect(
+        validateEnv({ ...base, RECOVERY_PHONE_PROVIDER: 'disabled' }).RECOVERY_PHONE_PROVIDER,
+      ).toBe('disabled');
+    });
+
+    it('rechaza RECOVERY_PHONE_PROVIDER=twilio sin SID, auth token o Verify/From number', () => {
+      expect(() => validateEnv({ ...base, RECOVERY_PHONE_PROVIDER: 'twilio' })).toThrow(
+        /TWILIO_ACCOUNT_SID/,
+      );
+      expect(() =>
+        validateEnv({
+          ...base,
+          RECOVERY_PHONE_PROVIDER: 'twilio',
+          TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000000',
+        }),
+      ).toThrow(/TWILIO_AUTH_TOKEN/);
+      expect(() =>
+        validateEnv({
+          ...base,
+          RECOVERY_PHONE_PROVIDER: 'twilio',
+          TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000000',
+          TWILIO_AUTH_TOKEN: 'twilio-test-auth-token',
+        }),
+      ).toThrow(/TWILIO_VERIFY_SERVICE_SID/);
+    });
+
+    it('acepta RECOVERY_PHONE_PROVIDER=twilio con Verify Service SID o TWILIO_FROM_NUMBER', () => {
+      const verifyEnv = validateEnv({
+        ...base,
+        RECOVERY_PHONE_PROVIDER: 'twilio',
+        TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000000',
+        TWILIO_AUTH_TOKEN: 'twilio-test-auth-token',
+        TWILIO_VERIFY_SERVICE_SID: 'VA00000000000000000000000000000000',
+      });
+      expect(verifyEnv.TWILIO_VERIFY_SERVICE_SID).toBe('VA00000000000000000000000000000000');
+
+      const fromEnv = validateEnv({
+        ...base,
+        RECOVERY_PHONE_PROVIDER: 'twilio',
+        TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000000',
+        TWILIO_AUTH_TOKEN: 'twilio-test-auth-token',
+        TWILIO_FROM_NUMBER: '+15550001234',
+      });
+      expect(fromEnv.TWILIO_FROM_NUMBER).toBe('+15550001234');
+    });
+  });
 });

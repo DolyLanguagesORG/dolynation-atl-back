@@ -6,6 +6,7 @@ import {
   userMfaBackupCodes,
   authAccessTokens,
   authEmailTokens,
+  authRecoveryOtps,
   accessRequests,
   readings,
   readingExplanations,
@@ -35,6 +36,7 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   explanations: many(readingExplanations),
   accessTokens: many(authAccessTokens),
   emailTokens: many(authEmailTokens),
+  recoveryOtps: many(authRecoveryOtps),
   accessRequests: many(accessRequests, { relationName: 'accessRequestUser' }),
   reviewedAccessRequests: many(accessRequests, { relationName: 'accessRequestReviewer' }),
   promptLogs: many(promptLogs),
@@ -222,4 +224,9 @@ export const userOAuthAccountsRelations = relations(userOAuthAccounts, ({ one })
 /** Relación de códigos de respaldo MFA con su usuario propietario. */
 export const userMfaBackupCodesRelations = relations(userMfaBackupCodes, ({ one }) => ({
   user: one(users, { fields: [userMfaBackupCodes.userId], references: [users.id] }),
+}));
+
+/** Relación de códigos OTP de recuperación telefónica con su usuario propietario. */
+export const authRecoveryOtpsRelations = relations(authRecoveryOtps, ({ one }) => ({
+  user: one(users, { fields: [authRecoveryOtps.userId], references: [users.id] }),
 }));

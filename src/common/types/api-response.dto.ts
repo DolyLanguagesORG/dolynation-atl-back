@@ -515,6 +515,169 @@ export class MfaDisabledDto {
   enabled!: boolean;
 }
 
+/**
+ * Password recovery configuration state returned by `GET /auth/recovery/status` (200).
+ */
+export class RecoveryStatusDto {
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether the account has a local password eligible for recovery',
+  })
+  hasLocalPassword!: boolean;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether email password recovery is available for this account',
+  })
+  emailRecoveryAvailable!: boolean;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether a secret security question and answer are configured',
+  })
+  securityQuestionConfigured!: boolean;
+
+  @ApiProperty({
+    example: 'first_pet',
+    nullable: true,
+    description: 'Catalog key of the configured security question',
+  })
+  securityQuestionKey!: string | null;
+
+  @ApiProperty({
+    example: '2026-11-30T10:30:00.000Z',
+    format: 'date-time',
+    nullable: true,
+    description: 'Timestamp when the security question was last configured',
+  })
+  securityQuestionUpdatedAt!: Date | null;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether a verified phone number is configured for SMS/voice recovery',
+  })
+  phoneConfigured!: boolean;
+
+  @ApiProperty({
+    example: '+52••••••5678',
+    nullable: true,
+    description: 'Masked E.164 phone number associated with recovery',
+  })
+  maskedPhone!: string | null;
+
+  @ApiProperty({
+    example: '2026-11-30T10:32:00.000Z',
+    format: 'date-time',
+    nullable: true,
+    description: 'Timestamp when the recovery phone number was verified',
+  })
+  phoneVerifiedAt!: Date | null;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether SMS and voice channels are enabled on this server environment',
+  })
+  phoneChannelsAvailable!: boolean;
+
+  @ApiProperty({
+    example: 'mock',
+    enum: ['disabled', 'mock', 'twilio'],
+    description: 'Active phone recovery delivery adapter configured on the backend',
+  })
+  phoneProviderMode!: string;
+}
+
+/**
+ * Response payload when dispatching a phone verification or recovery OTP via SMS or voice call.
+ */
+export class RecoveryPhoneCodeSentDto {
+  @ApiProperty({ example: true, description: 'Indicates the OTP request was processed' })
+  sent!: boolean;
+
+  @ApiProperty({
+    example: 'sms',
+    enum: ['sms', 'voice'],
+    description: 'Delivery channel used for the code',
+  })
+  channel!: string;
+
+  @ApiProperty({
+    example: '+52••••••5678',
+    nullable: true,
+    description: 'Masked target phone number when applicable',
+  })
+  maskedPhone!: string | null;
+
+  @ApiProperty({ example: 10, description: 'Expiration window of the OTP code in minutes' })
+  expiresInMinutes!: number;
+
+  @ApiPropertyOptional({
+    example: '123456',
+    description: 'Test/development OTP returned only when running in mock non-production mode',
+  })
+  devCode?: string;
+}
+
+/**
+ * Public password recovery channel availability for a given email address (`POST /auth/recovery/options`).
+ */
+export class RecoveryPublicOptionsDto {
+  @ApiProperty({ example: true, description: 'Indicates email link recovery is available' })
+  email!: boolean;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether security question recovery is configured for the account',
+  })
+  securityQuestion!: boolean;
+
+  @ApiProperty({
+    example: 'first_pet',
+    nullable: true,
+    description: 'Catalog key of the security question when configured',
+  })
+  securityQuestionKey!: string | null;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether SMS OTP recovery is ready for this account',
+  })
+  sms!: boolean;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether voice call OTP recovery is ready for this account',
+  })
+  voice!: boolean;
+
+  @ApiProperty({
+    example: '+52••••••5678',
+    nullable: true,
+    description: 'Masked recovery phone number when configured and verified',
+  })
+  maskedPhone!: string | null;
+
+  @ApiProperty({
+    example: true,
+    description: 'Indicates whether server phone delivery channels are enabled',
+  })
+  phoneChannelsAvailable!: boolean;
+}
+
+/**
+ * Short-lived single-use reset token issued after passing security question or SMS/voice OTP recovery.
+ */
+export class RecoveryResetTokenDto {
+  @ApiProperty({
+    example: 'doly-reset-token-base64url',
+    description: 'Single-use password reset token accepted by POST /auth/reset-password',
+  })
+  resetToken!: string;
+
+  @ApiProperty({ example: 15, description: 'Token lifetime in minutes' })
+  expiresInMinutes!: number;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Lecturas
 // ─────────────────────────────────────────────────────────────────────────────

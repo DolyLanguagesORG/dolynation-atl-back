@@ -359,6 +359,20 @@ const baseEnvSchema = z.object({
       ),
   ),
   CORS_ALLOWED_ORIGINS: z.preprocess(emptyToUndefined, z.string().optional()),
+
+  // ===== Recuperación de contraseña por teléfono (SMS / llamada Twilio) =====
+  RECOVERY_PHONE_PROVIDER: z.preprocess(
+    emptyToUndefined,
+    z.enum(['disabled', 'mock', 'twilio']).default('mock'),
+  ),
+  TWILIO_ACCOUNT_SID: z.preprocess(emptyToUndefined, z.string().optional()),
+  TWILIO_AUTH_TOKEN: z.preprocess(emptyToUndefined, z.string().optional()),
+  TWILIO_VERIFY_SERVICE_SID: z.preprocess(emptyToUndefined, z.string().optional()),
+  TWILIO_FROM_NUMBER: z.preprocess(emptyToUndefined, z.string().optional()),
+  TWILIO_TIMEOUT_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().positive().default(10000),
+  ),
 });
 
 /**
@@ -435,6 +449,31 @@ const envSchema = baseEnvSchema.superRefine((env, ctx) => {
         code: z.ZodIssueCode.custom,
         path: ['CAPTCHA_SECRET_KEY'],
         message: 'CAPTCHA_SECRET_KEY es obligatoria cuando CAPTCHA_PROVIDER=turnstile',
+      });
+    }
+  }
+
+  if (env.RECOVERY_PHONE_PROVIDER === 'twilio') {
+    if (!env.TWILIO_ACCOUNT_SID) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['TWILIO_ACCOUNT_SID'],
+        message: 'TWILIO_ACCOUNT_SID es obligatoria cuando RECOVERY_PHONE_PROVIDER=twilio',
+      });
+    }
+    if (!env.TWILIO_AUTH_TOKEN) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['TWILIO_AUTH_TOKEN'],
+        message: 'TWILIO_AUTH_TOKEN es obligatoria cuando RECOVERY_PHONE_PROVIDER=twilio',
+      });
+    }
+    if (!env.TWILIO_VERIFY_SERVICE_SID && !env.TWILIO_FROM_NUMBER) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['TWILIO_VERIFY_SERVICE_SID'],
+        message:
+          'Define TWILIO_VERIFY_SERVICE_SID o TWILIO_FROM_NUMBER cuando RECOVERY_PHONE_PROVIDER=twilio',
       });
     }
   }

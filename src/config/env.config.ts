@@ -526,4 +526,40 @@ export class AppConfigService {
       .map((origin) => origin.trim())
       .filter(Boolean);
   }
+
+  // ===== Recuperación telefónica (SMS / llamada Twilio) =====
+  /** Configuración normalizada para canales telefónicos de recuperación de contraseña. */
+  get recovery(): {
+    phoneProvider: 'disabled' | 'mock' | 'twilio';
+    twilioAccountSid: string | undefined;
+    twilioAuthToken: string | undefined;
+    twilioVerifyServiceSid: string | undefined;
+    twilioFromNumber: string | undefined;
+    twilioTimeoutMs: number;
+  } {
+    const rawProvider: unknown = this.config.get('RECOVERY_PHONE_PROVIDER', { infer: true });
+    const normalizedProvider =
+      typeof rawProvider === 'string' ? rawProvider.trim().toLowerCase() : '';
+    const phoneProvider: 'disabled' | 'mock' | 'twilio' =
+      normalizedProvider === 'twilio'
+        ? 'twilio'
+        : normalizedProvider === 'disabled'
+          ? 'disabled'
+          : 'mock';
+
+    return {
+      phoneProvider,
+      twilioAccountSid: optionalTrimmedString(
+        this.config.get('TWILIO_ACCOUNT_SID', { infer: true }),
+      ),
+      twilioAuthToken: optionalTrimmedString(this.config.get('TWILIO_AUTH_TOKEN', { infer: true })),
+      twilioVerifyServiceSid: optionalTrimmedString(
+        this.config.get('TWILIO_VERIFY_SERVICE_SID', { infer: true }),
+      ),
+      twilioFromNumber: optionalTrimmedString(
+        this.config.get('TWILIO_FROM_NUMBER', { infer: true }),
+      ),
+      twilioTimeoutMs: positiveInt(this.config.get('TWILIO_TIMEOUT_MS', { infer: true }), 10_000),
+    };
+  }
 }

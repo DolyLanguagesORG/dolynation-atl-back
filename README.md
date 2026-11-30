@@ -3,14 +3,16 @@
 API REST para la aplicación DolyNation, construida con **NestJS 11** sobre
 **PostgreSQL 15** con **Drizzle ORM**. Autenticación por JWT con
 `token_version`, refresh tokens rotados con metadatos por dispositivo, **MFA
-TOTP (RFC 6238)** + códigos de respaldo SHA-256, OAuth PKCE (Google y Microsoft
-Entra ID), hashing Argon2id y documentación OpenAPI servida con Scalar.
+TOTP (RFC 6238)** + códigos de respaldo SHA-256, recuperación de contraseña
+multi-canal (correo, pregunta secreta, SMS y llamada telefónica Twilio), OAuth
+PKCE (Google y Microsoft Entra ID), hashing Argon2id y documentación OpenAPI
+servida con Scalar.
 
 > Este repositorio contiene **solo el backend**. El frontend web vive en
 > [`dolynation-tonatiuh-front`](https://github.com/DolyLanguagesORG/dolynation-tonatiuh-front),
 > la landing pública en
 > [`dolynation-tetl-landing`](https://github.com/DolyLanguagesORG/dolynation-tetl-landing),
-> la infraestructura y el **schema SQL (23 tablas)** en
+> la infraestructura y el **schema SQL (24 tablas)** en
 > [`dolynation-tlalli-infra`](https://github.com/DolyLanguagesORG/dolynation-tlalli-infra)
 > y la documentación central en
 > [`dolynation-ehecatl-docs`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs).
@@ -36,7 +38,7 @@ Bootstrap (main.ts: helmet, CORS, rawBody, Scalar)
       access-requests, admin, auth (mfa/ + oauth/ + sessions), billing, content,
       evaluation, friendships, health, history, ia, logs, mail, moderation,
       readings, security, settings, subscriptions, users, version
-  → Drizzle ORM (PostgreSQL 15 · 23 tablas) + MiniMax / Google + Stripe + Brevo + Turnstile
+  → Drizzle ORM (PostgreSQL 15 · 24 tablas) + MiniMax / Google + Stripe + Brevo + Twilio + Turnstile
 ```
 
 Detalle completo de arquitectura, ciclo de vida de peticiones y **patrones de
@@ -80,12 +82,12 @@ src/
 │   ├── guards/                      # JwtAuthGuard (token_version), SubscriptionGuard
 │   ├── interceptors/                # LoggingInterceptor
 │   └── types/                       # ApiResponse, ApiSuccessEnvelopeDto, envelope decorators
-├── database/                        # @Global con Drizzle ORM (23 tablas)
+├── database/                        # @Global con Drizzle ORM (24 tablas)
 │   └── drizzle/                     # schema.ts, relations.ts, types.ts
 └── modules/                         # 19 módulos:
     ├── access-requests/             # Solicitudes manuales de plan o desbloqueo de idioma
     ├── admin/                       # Panel admin, usuarios, solicitudes y consulta de logs
-    ├── auth/                        # register, login, refresh, logout, logout-all, sessions, mfa/, oauth/
+    ├── auth/                        # register, login, refresh, logout, sessions, mfa/ (TOTP), recovery/ y oauth/
     ├── billing/                     # Stripe Checkout/Portal, PaymentSheet, webhooks e historial
     ├── content/                     # Catálogos y recursos compartidos
     ├── evaluation/                  # Evaluación PNL de comprensión lectora
@@ -117,10 +119,10 @@ src/
 | `npm run format` | Prettier con `--write` |
 | `npm run format:check` | Prettier con `--check` (para CI) |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm run test` | Jest unitarias (`78` suites, `676` tests) |
+| `npm run test` | Jest unitarias (`81` suites, `690` tests) |
 | `npm run test:watch` | Jest en modo watch |
 | `npm run test:cov` | Jest con cobertura (umbral bloqueante **`>= 70 %`** en líneas y sentencias) |
-| `npm run test:e2e` | Solo E2E con PostgreSQL 15 (`test/jest-e2e.json`: `19` suites, `116` tests) |
+| `npm run test:e2e` | Solo E2E con PostgreSQL 15 (`test/jest-e2e.json`: `20` suites, `117` tests) |
 | `npm run test:e2e:staging` | Suite E2E contra ambiente `staging` desplegado (`scripts/e2e-staging.mjs`) |
 | `npm run test:load:smoke` | Prueba de carga sostenida (`scripts/load-smoke.mjs`) |
 | `npm run verify` | `typecheck` + `lint:check` + `format:check` + `test` (todo en uno) |
@@ -146,17 +148,22 @@ La **caché de lecturas** (reutilizar lecturas con idéntico `prompt_hash`) tien
 su política y variables (`READING_CACHE_ENABLED`, `READING_CACHE_TTL_SECONDS`)
 en [`docs/reading-cache.md`](./docs/reading-cache.md).
 
+La recuperación de contraseñas multi-canal (correo electrónico, pregunta secreta,
+SMS y llamada telefónica) usa `RECOVERY_PHONE_PROVIDER` (`mock` en desarrollo,
+`twilio` en staging/producción con `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` y
+`TWILIO_VERIFY_SERVICE_SID` o `TWILIO_FROM_NUMBER`, o `disabled`).
+
 ## Testing y Seguridad
 
 ```bash
 npm run verify      # typecheck + lint:check + format:check + unit tests
 npm run test:cov    # valida umbral mínimo de 70 % en sentencias y líneas
-npm run test:e2e    # requiere PostgreSQL 15 (incluye mfa-and-sessions y security-xss-sqli)
+npm run test:e2e    # requiere PostgreSQL 15 (incluye password-recovery, mfa-and-sessions y security-xss-sqli)
 ```
 
 - Política de pruebas central: [`PLAN-DE-PRUEBAS.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/plan/PLAN-DE-PRUEBAS.md)
 - Reporte de QA y seguridad: [`QA-SEGURIDAD.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/plan/QA-SEGURIDAD.md)
-- Diccionario de datos (23 tablas): [`diccionario-de-datos.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/diagrams/diccionario-de-datos.md)
+- Diccionario de datos (24 tablas, 301 columnas): [`diccionario-de-datos.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/diagrams/diccionario-de-datos.md)
 - Guard anti-secretos en CI: `bash scripts/check-no-real-keys.sh src test .github scripts .env.example`
 
 ## CI/CD
