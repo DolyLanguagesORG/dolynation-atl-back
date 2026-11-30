@@ -11,6 +11,13 @@ un PR de release contra `develop` que sube la versión y escribe esta sección; 
 mergearlo se crean el tag anotado y la GitHub Release. Ver
 [`conventions/versioning.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/versioning.md).
 
+## [1.2.1](https://github.com/DolyLanguagesORG/dolynation-atl-back/compare/v1.2.0...v1.2.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **auth:** usar locale corto y fallback en twilio verify ([#226](https://github.com/DolyLanguagesORG/dolynation-atl-back/issues/226)) ([6be8196](https://github.com/DolyLanguagesORG/dolynation-atl-back/commit/6be81961ad88661ccd5a381d299c5a7615380018))
+
 ## [1.2.0](https://github.com/DolyLanguagesORG/dolynation-atl-back/compare/v1.1.0...v1.2.0) (2026-11-30)
 
 
