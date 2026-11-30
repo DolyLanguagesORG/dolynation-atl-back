@@ -11,6 +11,14 @@ un PR de release contra `develop` que sube la versión y escribe esta sección; 
 mergearlo se crean el tag anotado y la GitHub Release. Ver
 [`conventions/versioning.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/versioning.md).
 
+## [1.1.0](https://github.com/DolyLanguagesORG/dolynation-atl-back/compare/v1.0.0...v1.1.0) (2026-11-30)
+
+
+### Features
+
+* **auth:** implement MFA TOTP with backup codes and per-device session management ([#215](https://github.com/DolyLanguagesORG/dolynation-atl-back/issues/215)) ([5352a14](https://github.com/DolyLanguagesORG/dolynation-atl-back/commit/5352a14ca7690296fad3761e305ca54737adc4fd))
+* **readings:** la cache de lecturas por hash de parametros (RNF-04) ([#214](https://github.com/DolyLanguagesORG/dolynation-atl-back/issues/214)) ([e916f63](https://github.com/DolyLanguagesORG/dolynation-atl-back/commit/e916f63508b9839ebbd77045c7a18c8351189e64))
+
 ## [1.0.0](https://github.com/DolyLanguagesORG/dolynation-atl-back/compare/v0.18.0...v1.0.0) (2026-11-28)
 
 
