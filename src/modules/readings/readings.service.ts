@@ -31,6 +31,7 @@ import {
   type GeneratedText,
 } from './ai-response-parser.service';
 import { PromptLogService } from './prompt-logs';
+import { ReadingCacheService } from './reading-cache.service';
 import { AuditLogService, ErrorLogService } from '../logs';
 import { UsersService } from '../users/users.service';
 import { SettingsService } from '../settings/settings.service';
@@ -131,6 +132,7 @@ export class ReadingsService {
     private readonly settings: SettingsService,
     private readonly subscriptions: SubscriptionsService,
     private readonly moderation: CategoryModerationService,
+    private readonly readingCache: ReadingCacheService,
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
     @Optional() private readonly googleDecisions?: GoogleDecisionsService,
     @Optional() private readonly auditLogs?: AuditLogService,
@@ -198,9 +200,8 @@ export class ReadingsService {
       throw new AppHttpException(ErrorCode.RESOURCE_NOT_FOUND, { resource: 'User' });
     }
 
-    // Validación de suscripción activa y límites diarios del plan
+    // Validación de suscripción activa
     await this.subscriptions.assertSubscriptionActive(input.userId);
-    if (originType === 'personal') await this.subscriptions.assertCanGenerateReading(input.userId);
 
     // Validación estricta del idioma objetivo obligatorio frente a la selección activa del plan
     const targetLanguage =
@@ -211,11 +212,6 @@ export class ReadingsService {
       });
     }
     await this.subscriptions.assertLanguageAllowed(input.userId, targetLanguage);
-
-    const pendingCount = originType === 'personal' ? await this.getPendingCount(input.userId) : 0;
-    if (originType === 'personal' && pendingCount >= MAX_PENDING) {
-      throw new AppHttpException(ErrorCode.READING_PENDING_LIMIT_REACHED, { max: MAX_PENDING });
-    }
 
     // Validación dinámica de categoría:
     // La categoría solicitada DEBE estar dentro de las preferencias configuradas por el usuario.
@@ -248,6 +244,56 @@ export class ReadingsService {
 
     await this.moderation.assertCategoryAllowedForReading(requestedCategory);
 
+    const requestedDifficulty: DifficultyLevel = input.options.difficulty ?? 'medium';
+    const targetSize: TextSize = input.options.size ?? 'medium';
+
+    // Caché de lecturas (RNF-04): con los mismos parámetros, la misma lectura
+    // se reutiliza en vez de volver a pagar la llamada a la IA.
+    //
+    // Va **antes** de los límites que protegen las lecturas nuevas (cuota
+    // diaria y cupos pendientes): una lectura que ya existe no crea fila, no
+    // consume cuota y no ocupa un cupo pendiente. Con la caché apagada (que es
+    // lo de fábrica) este bloque no hace nada y el flujo es el de siempre.
+    const promptHash = this.readingCache.computeHash({
+      language: targetLanguage,
+      category: requestedCategory,
+      difficulty: requestedDifficulty,
+      size: targetSize,
+    });
+    if (this.readingCache.enabled && originType === 'personal') {
+      const cached = await this.readingCache.find(input.userId, promptHash);
+      if (cached) {
+        this.readingCache.logHit(input.userId, promptHash, cached);
+        await this.auditLogs?.logEvent({
+          module: 'readings',
+          action: 'ACTION',
+          event: 'reading.cache_hit',
+          entityType: 'readings',
+          entityId: cached.id,
+          actorUserId: input.userId,
+          targetUserId: input.userId,
+          summary: `Reading #${cached.id} served from the reading cache (hash ${promptHash.slice(0, 12)}…)`,
+          metadata: {
+            promptHash,
+            language: targetLanguage,
+            category: requestedCategory,
+            difficulty: requestedDifficulty,
+            size: targetSize,
+          },
+        });
+        return cached;
+      }
+    }
+
+    // Validación de límites diarios del plan y de lecturas pendientes: solo
+    // aplican a las lecturas **nuevas** (las que sí llaman a la IA).
+    if (originType === 'personal') await this.subscriptions.assertCanGenerateReading(input.userId);
+
+    const pendingCount = originType === 'personal' ? await this.getPendingCount(input.userId) : 0;
+    if (originType === 'personal' && pendingCount >= MAX_PENDING) {
+      throw new AppHttpException(ErrorCode.READING_PENDING_LIMIT_REACHED, { max: MAX_PENDING });
+    }
+
     // Recuperamos hasta las últimas 10 lecturas (título y descripción) para evitar repetición temática y semántica
     const recentSummaries = await this.fetchRecentReadingSummaries(
       input.userId,
@@ -255,8 +301,6 @@ export class ReadingsService {
       requestedCategory,
     );
 
-    const requestedDifficulty: DifficultyLevel = input.options.difficulty ?? 'medium';
-    const targetSize: TextSize = input.options.size ?? 'medium';
     const decisionsEnabled =
       recentSummaries.length > 0 && Boolean(this.googleDecisions?.isConfigured());
     const maxAttempts = 1 + (decisionsEnabled ? MAX_SEMANTIC_REGENERATIONS : 0);
@@ -395,6 +439,13 @@ export class ReadingsService {
       if (!created) {
         throw new Error('Insert returned no rows');
       }
+      // La lectura entra en la caché en la misma transacción: si la transacción
+      // falla, tampoco queda cacheada (y si alguien borra la lectura, deja de
+      // servirse: `find` filtra `deleted_at IS NULL`).
+      //
+      // El hash se guarda siempre (tambien con la caché apagada): asi, si
+      // mañana se activa, ya hay entradas que reutilizar.
+      await this.readingCache.store(created.id, promptHash, tx);
       return created;
     });
     await this.promptLogs.logPromptSuccess(
@@ -1127,14 +1178,14 @@ export class ReadingsService {
 
   /**
    * Marca una lectura como eliminada lógicamente (`deletedAt`) tras validar propiedad y vigencia.
+   *
+   * El borrado lógico es también la **invalidación de la caché**: la lectura
+   * deja de estar vigente y, por tanto, ya no se sirve desde la caché.
    */
   async remove(id: number, userId: number): Promise<void> {
     const reading = await this.findById(id, userId);
     const deletedAt = new Date();
-    await this.db
-      .update(readings)
-      .set({ deletedAt })
-      .where(and(eq(readings.id, id), eq(readings.userId, userId)));
+    await this.readingCache.invalidate(id, userId, deletedAt);
 
     await this.auditLogs?.logSoftDelete({
       module: 'readings',

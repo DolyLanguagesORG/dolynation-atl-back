@@ -261,6 +261,18 @@ export class AppConfigService {
     };
   }
 
+  // ===== Caché de lecturas por hash de parámetros (RNF-04) =====
+  /** Configuración de la caché que reutiliza lecturas con los mismos parámetros. */
+  get readingCache(): {
+    enabled: boolean;
+    ttlSeconds: number;
+  } {
+    return {
+      enabled: this.config.get('READING_CACHE_ENABLED', { infer: true }),
+      ttlSeconds: this.config.get('READING_CACHE_TTL_SECONDS', { infer: true }),
+    };
+  }
+
   // ===== Correo transaccional =====
   /** Agrupa los parámetros SMTP y las opciones de verificación de correo. */
   get mail(): {

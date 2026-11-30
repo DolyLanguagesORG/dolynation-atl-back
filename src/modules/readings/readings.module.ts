@@ -11,6 +11,7 @@ import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
 import { ModerationModule } from '../moderation/moderation.module';
 import { DeepExplanationService } from './deep-explanation.service';
 import { DeepExplanationRateLimitService } from './deep-explanation-rate-limit.service';
+import { ReadingCacheService } from './reading-cache.service';
 
 /**
  * Módulo principal de lecturas (`/readings`).
@@ -23,6 +24,7 @@ import { DeepExplanationRateLimitService } from './deep-explanation-rate-limit.s
     ReadingsService,
     DeepExplanationService,
     DeepExplanationRateLimitService,
+    ReadingCacheService,
     PromptBuilderService,
     AiResponseParserService,
     PromptLogService,
@@ -30,6 +32,7 @@ import { DeepExplanationRateLimitService } from './deep-explanation-rate-limit.s
   ],
   exports: [
     ReadingsService,
+    ReadingCacheService,
     PromptLogService,
     AuthEventLogService,
     PromptBuilderService,
