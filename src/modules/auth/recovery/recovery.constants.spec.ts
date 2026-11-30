@@ -6,6 +6,7 @@ import {
   hashRecoveryOtp,
   maskPhoneE164,
   normalizeSecurityAnswer,
+  resolveVerifyLocale,
   resolveVoiceLocale,
   timingSafeOtpMatch,
 } from './recovery.constants';
@@ -37,6 +38,16 @@ describe('recovery.constants', () => {
     expect(buildSmsMessageBody('654321', 'en')).toContain('654321');
     expect(buildSmsMessageBody('654321', 'fr')).toContain('654321');
     expect(buildSmsMessageBody('654321', 'it')).toContain('654321');
+
+    expect(resolveVerifyLocale('es-MX')).toBe('es');
+    expect(resolveVerifyLocale('es')).toBe('es');
+    expect(resolveVerifyLocale('en-US')).toBe('en');
+    expect(resolveVerifyLocale('en')).toBe('en');
+    expect(resolveVerifyLocale('fr-FR')).toBe('fr');
+    expect(resolveVerifyLocale('fr')).toBe('fr');
+    expect(resolveVerifyLocale('it-IT')).toBe('it');
+    expect(resolveVerifyLocale('it')).toBe('it');
+    expect(resolveVerifyLocale('de')).toBe('es');
 
     expect(resolveVoiceLocale('es-MX')).toBe('es-MX');
     expect(resolveVoiceLocale('en')).toBe('en-US');

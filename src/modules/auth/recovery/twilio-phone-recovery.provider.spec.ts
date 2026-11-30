@@ -60,7 +60,7 @@ describe('TwilioPhoneRecoveryProvider', () => {
       'https://verify.twilio.com/v2/Services/VA00000000000000000000000000000000/Verifications',
       expect.objectContaining({
         method: 'POST',
-        body: 'To=%2B525512345678&Channel=sms&Locale=es-MX',
+        body: 'To=%2B525512345678&Channel=sms&Locale=es',
       }),
     );
 
@@ -76,7 +76,7 @@ describe('TwilioPhoneRecoveryProvider', () => {
       'https://verify.twilio.com/v2/Services/VA00000000000000000000000000000000/Verifications',
       expect.objectContaining({
         method: 'POST',
-        body: 'To=%2B525512345678&Channel=call&Locale=en-US',
+        body: 'To=%2B525512345678&Channel=call&Locale=en',
       }),
     );
 
@@ -169,5 +169,54 @@ describe('TwilioPhoneRecoveryProvider', () => {
         locale: 'es',
       }),
     ).rejects.toBeInstanceOf(AppHttpException);
+  });
+
+  it('reintenta automáticamente sin Locale si Twilio Verify devuelve 400/404 por idioma no soportado', async () => {
+    const fetchMock = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+    global.fetch = fetchMock;
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: 60331, message: 'Locale not supported for TTS' }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ sid: 'VE00000000000000000000000000000003' }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const provider = new TwilioPhoneRecoveryProvider({
+      accountSid: 'AC00000000000000000000000000000000',
+      authToken: 'test-twilio-token',
+      verifyServiceSid: 'VA00000000000000000000000000000000',
+    });
+
+    const result = await provider.sendCode({
+      phoneE164: '+525512345678',
+      channel: 'voice',
+      code: '123456',
+      locale: 'fr',
+    });
+
+    expect(result.providerRef).toBe('VE00000000000000000000000000000003');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'https://verify.twilio.com/v2/Services/VA00000000000000000000000000000000/Verifications',
+      expect.objectContaining({
+        method: 'POST',
+        body: 'To=%2B525512345678&Channel=call&Locale=fr',
+      }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'https://verify.twilio.com/v2/Services/VA00000000000000000000000000000000/Verifications',
+      expect.objectContaining({
+        method: 'POST',
+        body: 'To=%2B525512345678&Channel=call',
+      }),
+    );
   });
 });

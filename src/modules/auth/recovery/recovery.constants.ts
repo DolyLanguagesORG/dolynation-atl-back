@@ -77,7 +77,21 @@ export function escapeXml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
-/** Resuelve el código de idioma BCP-47 esperado por Twilio Verify y `<Say>`. */
+/** Resuelve el código de idioma corto esperado por Twilio Verify v2 (`Locale`). */
+export function resolveVerifyLocale(locale: string): string {
+  switch (locale.trim().toLowerCase().slice(0, 2)) {
+    case 'en':
+      return 'en';
+    case 'fr':
+      return 'fr';
+    case 'it':
+      return 'it';
+    default:
+      return 'es';
+  }
+}
+
+/** Resuelve el código de idioma BCP-47 esperado por `<Say>` en TwiML. */
 export function resolveVoiceLocale(locale: string): string {
   switch (locale.trim().toLowerCase().slice(0, 2)) {
     case 'en':

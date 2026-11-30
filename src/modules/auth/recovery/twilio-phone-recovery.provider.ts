@@ -8,7 +8,7 @@ import type {
   SendPhoneCodeResult,
   VerifyExternalCodeInput,
 } from './phone-recovery-provider.interface';
-import { buildSmsMessageBody, buildVoiceTwiml, resolveVoiceLocale } from './recovery.constants';
+import { buildSmsMessageBody, buildVoiceTwiml, resolveVerifyLocale } from './recovery.constants';
 
 export interface TwilioPhoneRecoveryConfig {
   accountSid?: string;
@@ -21,6 +21,13 @@ export interface TwilioPhoneRecoveryConfig {
 interface TwilioApiResponse {
   sid?: string;
   status?: string;
+  code?: number;
+}
+
+interface ExecutedTwilioResponse {
+  ok: boolean;
+  status: number;
+  payload: TwilioApiResponse | null;
 }
 
 /**
@@ -119,13 +126,37 @@ export class TwilioPhoneRecoveryProvider implements PhoneRecoveryProvider {
     input: SendPhoneCodeInput,
   ): Promise<SendPhoneCodeResult> {
     const url = `https://verify.twilio.com/v2/Services/${encodeURIComponent(serviceSid)}/Verifications`;
-    const body = new URLSearchParams({
+    const twilioChannel = input.channel === 'voice' ? 'call' : 'sms';
+    const withLocale = new URLSearchParams({
       To: input.phoneE164,
-      Channel: input.channel === 'voice' ? 'call' : 'sms',
-      Locale: resolveVoiceLocale(input.locale),
+      Channel: twilioChannel,
+      Locale: resolveVerifyLocale(input.locale),
     });
 
-    return this.postTwilioForm(url, accountSid, authToken, body);
+    const first = await this.executeTwilioPost(url, accountSid, authToken, withLocale);
+    if (first.ok) {
+      return { providerRef: first.payload?.sid };
+    }
+
+    if (first.status !== 400 && first.status !== 404) {
+      this.logHttpFailure(first.status, first.payload?.code);
+      throw new AppHttpException(ErrorCode.AUTH_RECOVERY_PROVIDER_ERROR);
+    }
+
+    this.logger.warn(
+      `Twilio Verify rejected Locale (HTTP ${first.status}${first.payload?.code ? `, code=${first.payload.code}` : ''}); retrying without Locale`,
+    );
+    const withoutLocale = new URLSearchParams({
+      To: input.phoneE164,
+      Channel: twilioChannel,
+    });
+    const retry = await this.executeTwilioPost(url, accountSid, authToken, withoutLocale);
+    if (!retry.ok) {
+      this.logHttpFailure(retry.status, retry.payload?.code);
+      throw new AppHttpException(ErrorCode.AUTH_RECOVERY_PROVIDER_ERROR);
+    }
+
+    return { providerRef: retry.payload?.sid };
   }
 
   private async sendViaProgrammableApi(
@@ -158,6 +189,20 @@ export class TwilioPhoneRecoveryProvider implements PhoneRecoveryProvider {
     authToken: string,
     params: URLSearchParams,
   ): Promise<SendPhoneCodeResult> {
+    const res = await this.executeTwilioPost(url, accountSid, authToken, params);
+    if (!res.ok) {
+      this.logHttpFailure(res.status, res.payload?.code);
+      throw new AppHttpException(ErrorCode.AUTH_RECOVERY_PROVIDER_ERROR);
+    }
+    return { providerRef: res.payload?.sid };
+  }
+
+  private async executeTwilioPost(
+    url: string,
+    accountSid: string,
+    authToken: string,
+    params: URLSearchParams,
+  ): Promise<ExecutedTwilioResponse> {
     let response: Response;
     try {
       response = await fetch(url, {
@@ -176,13 +221,25 @@ export class TwilioPhoneRecoveryProvider implements PhoneRecoveryProvider {
       throw new AppHttpException(ErrorCode.AUTH_RECOVERY_PROVIDER_ERROR);
     }
 
-    if (!response.ok) {
-      this.logger.warn(`Twilio API returned HTTP ${response.status}`);
-      throw new AppHttpException(ErrorCode.AUTH_RECOVERY_PROVIDER_ERROR);
-    }
+    const payload = await this.parseTwilioJson(response);
+    return { ok: response.ok, status: response.status, payload };
+  }
 
-    const payload = (await response.json()) as TwilioApiResponse;
-    return { providerRef: payload.sid };
+  private async parseTwilioJson(response: Response): Promise<TwilioApiResponse | null> {
+    const raw = await response.text().catch(() => '');
+    if (!raw.trim()) {
+      return null;
+    }
+    try {
+      return JSON.parse(raw) as TwilioApiResponse;
+    } catch {
+      return null;
+    }
+  }
+
+  private logHttpFailure(status: number, twilioCode?: number): void {
+    const suffix = twilioCode !== undefined ? ` (code=${twilioCode})` : '';
+    this.logger.warn(`Twilio API returned HTTP ${status}${suffix}`);
   }
 
   private buildBasicAuthHeader(accountSid: string, authToken: string): string {
