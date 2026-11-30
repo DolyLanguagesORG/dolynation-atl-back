@@ -4,13 +4,18 @@ import { ErrorCode } from '../../common/errors/error-codes';
 import { ReadingsService } from './readings.service';
 import { AIProviderFactory } from '../ia/providers/ai-provider.factory';
 import { PromptBuilderService } from './prompt-generation';
-import type { RandomPromptParams } from './prompt-generation/catalog.types';
+import type {
+  DifficultyLevel,
+  RandomPromptParams,
+  TextSize,
+} from './prompt-generation/catalog.types';
 import { AiResponseParserService } from './ai-response-parser.service';
 import { PromptLogService } from './prompt-logs';
 import { UsersService } from '../users/users.service';
 import { SettingsService } from '../settings/settings.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { CategoryModerationService } from '../moderation/category-moderation.service';
+import { ReadingCacheService } from './reading-cache.service';
 import { GoogleDecisionsService } from '../ia/decisions/google-decisions.service';
 import { DRIZZLE } from '../../database/database.tokens';
 
@@ -58,6 +63,14 @@ describe('ReadingsService', () => {
         score: jest.Mock;
       }
     | undefined;
+  let readingCache: {
+    enabled: boolean;
+    computeHash: jest.Mock;
+    find: jest.Mock;
+    store: jest.Mock;
+    invalidate: jest.Mock;
+    logHit: jest.Mock;
+  };
   let db: { insert: jest.Mock; select: jest.Mock; update: jest.Mock; delete: jest.Mock };
 
   /**
@@ -90,6 +103,7 @@ describe('ReadingsService', () => {
         { provide: SettingsService, useValue: settings },
         { provide: SubscriptionsService, useValue: subscriptions },
         { provide: CategoryModerationService, useValue: moderation },
+        { provide: ReadingCacheService, useValue: readingCache },
         ...(googleDecisions
           ? [{ provide: GoogleDecisionsService, useValue: googleDecisions }]
           : []),
@@ -144,6 +158,16 @@ describe('ReadingsService', () => {
     };
     moderation = {
       assertCategoryAllowedForReading: jest.fn().mockResolvedValue(undefined),
+    };
+    // La caché viene apagada por defecto: así el flujo de generación es el de
+    // siempre (una lectura nueva por petición) salvo que la prueba la encienda.
+    readingCache = {
+      enabled: false,
+      computeHash: jest.fn().mockReturnValue('a'.repeat(64)),
+      find: jest.fn().mockResolvedValue(null),
+      store: jest.fn().mockResolvedValue(undefined),
+      invalidate: jest.fn().mockResolvedValue(undefined),
+      logHit: jest.fn(),
     };
     settings = {
       getCategories: jest
@@ -304,6 +328,161 @@ describe('ReadingsService', () => {
       expect(parser.parseGeneratedText).toHaveBeenCalled();
       expect(result.id).toBe(1);
       expect(result.title).toBe('T');
+    });
+
+    describe('caché de lecturas (RNF-04)', () => {
+      const params: RandomPromptParams = {
+        category: 'history',
+        difficulty: 'medium',
+        size: 'medium',
+        subcategories: ['Subcategory test'],
+        contentType: 'interesting_discovery',
+        perspective: 'causes',
+        uniqueFocusElement: 'its impact on daily life',
+      };
+      const generated = {
+        id: 1,
+        userId: 42,
+        status: 'pending',
+        title: 'T',
+        description: 'D',
+        content: 'C',
+        category: 'history' as const,
+        difficulty: 'medium' as const,
+        wordCount: 1,
+        score: null,
+        passed: null,
+        createdAt: new Date(),
+        updatedAt: null,
+        deletedAt: null,
+      };
+      const cached = {
+        ...generated,
+        id: 99,
+        title: 'La que ya estaba',
+        promptHash: 'hash-1',
+      };
+      const generateInput: {
+        userId: number;
+        options: {
+          category: string;
+          difficulty: DifficultyLevel;
+          size: TextSize;
+          language: 'en';
+        };
+      } = {
+        userId: 42,
+        options: { category: 'history', difficulty: 'medium', size: 'medium', language: 'en' },
+      };
+
+      beforeEach(() => {
+        promptGen.generateRandomParams.mockReturnValue(params);
+        promptGen.buildPrompt.mockReturnValue({
+          systemPrompt: 'sys',
+          userPrompt: 'usr',
+          seed: 'seed-1',
+          templateVersion: 'en@2.0.0',
+          params,
+        });
+        factory.getFullResponse.mockResolvedValue(
+          '{"title":"T","description":"D","content":"C","category":"history","difficulty":"medium"}',
+        );
+        parser.parseGeneratedText.mockReturnValue(generated);
+      });
+
+      it('devuelve la lectura cacheada sin llamar a la IA', async () => {
+        readingCache.enabled = true;
+        readingCache.find.mockResolvedValue(cached);
+        service = await buildModuleWithDb(makeDbReturning(generated));
+
+        const result = await service.generate(generateInput);
+
+        expect(result.id).toBe(99);
+        expect(result.title).toBe('La que ya estaba');
+        expect(factory.getFullResponse).not.toHaveBeenCalled();
+        expect(parser.parseGeneratedText).not.toHaveBeenCalled();
+        expect(promptGen.buildPrompt).not.toHaveBeenCalled();
+        expect(readingCache.logHit).toHaveBeenCalledWith(42, 'a'.repeat(64), cached);
+      });
+
+      it('consulta la caché con los parámetros normalizados de la petición', async () => {
+        readingCache.enabled = true;
+        readingCache.find.mockResolvedValue(null);
+        service = await buildModuleWithDb(makeDbReturning(generated));
+
+        await service.generate(generateInput);
+
+        expect(readingCache.computeHash).toHaveBeenCalledWith({
+          language: 'en',
+          category: 'history',
+          difficulty: 'medium',
+          size: 'medium',
+        });
+        expect(readingCache.find).toHaveBeenCalledWith(42, 'a'.repeat(64));
+      });
+
+      it('busca siempre con el usuario que pide (nunca por otro id)', async () => {
+        readingCache.enabled = true;
+        readingCache.find.mockResolvedValue(null);
+        service = await buildModuleWithDb(makeDbReturning(generated));
+
+        await service.generate({ ...generateInput, userId: 4242 });
+
+        expect(readingCache.find).toHaveBeenCalledWith(4242, 'a'.repeat(64));
+      });
+
+      it('una lectura cacheada no consume cuota ni cupo pendiente', async () => {
+        readingCache.enabled = true;
+        readingCache.find.mockResolvedValue(cached);
+        service = await buildModuleWithDb(makeDbReturning(generated));
+
+        await service.generate(generateInput);
+
+        expect(subscriptions.assertCanGenerateReading).not.toHaveBeenCalled();
+      });
+
+      it('si no hay entrada, genera normal y guarda el hash de la lectura', async () => {
+        readingCache.enabled = true;
+        readingCache.find.mockResolvedValue(null);
+        service = await buildModuleWithDb(makeDbReturning(generated));
+
+        const result = await service.generate(generateInput);
+
+        expect(result.id).toBe(1);
+        expect(factory.getFullResponse).toHaveBeenCalled();
+        expect(readingCache.store).toHaveBeenCalledWith(
+          result.id,
+          'a'.repeat(64),
+          expect.anything(),
+        );
+      });
+
+      it('con la caché apagada no consulta nada y genera siempre', async () => {
+        readingCache.enabled = false;
+        readingCache.find.mockResolvedValue(cached);
+        service = await buildModuleWithDb(makeDbReturning(generated));
+
+        const result = await service.generate(generateInput);
+
+        expect(readingCache.find).not.toHaveBeenCalled();
+        expect(factory.getFullResponse).toHaveBeenCalled();
+        expect(result.id).toBe(1);
+      });
+
+      it('a las lecturas de racha de amigos no les aplica la caché', async () => {
+        readingCache.enabled = true;
+        readingCache.find.mockResolvedValue(cached);
+        service = await buildModuleWithDb(makeDbReturning(generated));
+
+        const result = await service.generate({
+          ...generateInput,
+          originType: 'friend_streak',
+        });
+
+        expect(readingCache.find).not.toHaveBeenCalled();
+        expect(factory.getFullResponse).toHaveBeenCalled();
+        expect(result.id).toBe(1);
+      });
     });
 
     describe('cancelación (cliente desconectado o plazo vencido)', () => {
@@ -1241,6 +1420,7 @@ describe('ReadingsService', () => {
           { provide: SettingsService, useValue: settings },
           { provide: SubscriptionsService, useValue: subscriptions },
           { provide: CategoryModerationService, useValue: moderation },
+          { provide: ReadingCacheService, useValue: readingCache },
           { provide: DRIZZLE, useValue: dbWithCapture },
         ],
       }).compile();

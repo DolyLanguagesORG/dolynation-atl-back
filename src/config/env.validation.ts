@@ -162,6 +162,29 @@ const baseEnvSchema = z.object({
     z.string().default('omni-moderation-latest'),
   ),
 
+  // ===== Caché de lecturas por hash de parámetros (RNF-04 / back#9) =====
+  // Desactivada por defecto. Activada, dos lecturas con los mismos parámetros
+  // (idioma, categoría, dificultad, longitud) reutilizan la primera: una sola
+  // llamada a la IA en vez de dos.
+  READING_CACHE_ENABLED: z.preprocess(
+    emptyToUndefined,
+    z
+      .union([z.boolean(), z.string()])
+      .optional()
+      .transform((v) => {
+        if (v === undefined) return false;
+        if (typeof v === 'boolean') return v;
+        const normalized = v.trim().toLowerCase();
+        return normalized !== 'false' && normalized !== '0';
+      }),
+  ),
+  // Vida de una entrada de la caché, en segundos. `0` = no caduca (mientras
+  // la lectura siga vigente, es decir, sin borrado lógico).
+  READING_CACHE_TTL_SECONDS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(0).default(3600),
+  ),
+
   // ===== Correo transaccional (SMTP) =====
   // Opcionales: sin ellas la app arranca igual y el envío falla con un mensaje
   // claro ("falta SMTP_HOST/SMTP_USER") cuando se intenta enviar un correo.

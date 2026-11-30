@@ -79,7 +79,8 @@ src/
     ├── users/               # /users/streak
     ├── readings/            # /readings (generar, listar, evaluar)
     │   ├── prompt-generation/
-    │   └── prompt-logs/
+    │   ├── prompt-logs/
+    │   └── reading-cache.service.ts  # caché por hash de parámetros (RNF-04)
     ├── ia/                  # /ia/chat (passthrough al provider activo)
     │   └── providers/       # MiniMax-M3.provider, ai-provider.factory, interfaces
     └── health/              # /health/live, /health/ready (Terminus)
@@ -120,6 +121,11 @@ Ver [`https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/c
 Variables documentadas en
 [`https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/environment.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/environment.md).
 Template editable en [`.env.example`](./.env.example).
+
+La **caché de lecturas** (reutilizar una lectura con los mismos parámetros en
+vez de volver a llamar a la IA) tiene su propia política y sus variables
+(`READING_CACHE_ENABLED`, `READING_CACHE_TTL_SECONDS`):
+[`docs/reading-cache.md`](./docs/reading-cache.md).
 
 ## Testing
 
