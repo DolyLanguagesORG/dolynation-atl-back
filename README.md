@@ -1,4 +1,4 @@
-# DolyNation Backend — `dolynation-atl-back` (`v1.1.0`)
+# DolyNation Backend — `dolynation-atl-back` (`v1.2.1`)
 
 API REST para la aplicación DolyNation, construida con **NestJS 11** sobre
 **PostgreSQL 15** con **Drizzle ORM**. Autenticación por JWT con
@@ -119,7 +119,7 @@ src/
 | `npm run format` | Prettier con `--write` |
 | `npm run format:check` | Prettier con `--check` (para CI) |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm run test` | Jest unitarias (`81` suites, `690` tests) |
+| `npm run test` | Jest unitarias (`81` suites, `691` tests) |
 | `npm run test:watch` | Jest en modo watch |
 | `npm run test:cov` | Jest con cobertura (umbral bloqueante **`>= 70 %`** en líneas y sentencias) |
 | `npm run test:e2e` | Solo E2E con PostgreSQL 15 (`test/jest-e2e.json`: `20` suites, `117` tests) |
