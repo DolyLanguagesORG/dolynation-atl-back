@@ -1,38 +1,46 @@
-# Dolynglish Backend — `dolynation-atl-back`
+# DolyNation Backend — `dolynation-atl-back` (`v1.1.0`)
 
-API REST para la aplicación Dolynglish, construida con **NestJS 11** sobre
-**PostgreSQL 15** con **Drizzle ORM**. Autenticación por JWT con refresh
-tokens persistidos, hashing de passwords con Argon2id, y documentación
-OpenAPI servida por Scalar.
+API REST para la aplicación DolyNation, construida con **NestJS 11** sobre
+**PostgreSQL 15** con **Drizzle ORM**. Autenticación por JWT con
+`token_version`, refresh tokens rotados con metadatos por dispositivo, **MFA
+TOTP (RFC 6238)** + códigos de respaldo SHA-256, OAuth PKCE (Google y Microsoft
+Entra ID), hashing Argon2id y documentación OpenAPI servida con Scalar.
 
-> Este repositorio contiene **solo el backend**. El frontend vive en
+> Este repositorio contiene **solo el backend**. El frontend web vive en
 > [`dolynation-tonatiuh-front`](https://github.com/DolyLanguagesORG/dolynation-tonatiuh-front),
-> la infraestructura y el **schema SQL** en
+> la landing pública en
+> [`dolynation-tetl-landing`](https://github.com/DolyLanguagesORG/dolynation-tetl-landing),
+> la infraestructura y el **schema SQL (23 tablas)** en
 > [`dolynation-tlalli-infra`](https://github.com/DolyLanguagesORG/dolynation-tlalli-infra)
-> y la documentación de proyecto en
+> y la documentación central en
 > [`dolynation-ehecatl-docs`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs).
 
 ## Stack
 
 - **Runtime**: Node.js ≥ 22, npm ≥ 11
 - **Framework**: NestJS 11 + Express
-- **ORM**: Drizzle ORM + node-postgres
-- **BD**: PostgreSQL 15
-- **Auth**: Passport JWT + Argon2id
-- **Validación**: class-validator + class-transformer
-- **Documentación**: OpenAPI 3.1 + Scalar API Reference
-- **Logging**: nestjs-pino (JSON en prod, pretty en dev)
-- **Seguridad**: Helmet, Compression, CORS
+- **ORM / BD**: Drizzle ORM + node-postgres sobre **PostgreSQL 15**
+- **Auth y seguridad**: Passport JWT (`token_version`), Argon2id, MFA TOTP cifrado AES-256-GCM, OAuth Google / Microsoft, Cloudflare Turnstile, Helmet, Compression, CORS
+- **Proveedores IA**: MiniMax-M3 y Google Gemini (`AIProviderFactory`)
+- **Pagos y correo**: Stripe (Checkout, Portal y Webhooks idempotentes) + Brevo SMTP
+- **Validación**: `class-validator` + `class-transformer` + Zod (env)
+- **Documentación API**: OpenAPI 3.1 + Scalar API Reference
+- **Logging**: `nestjs-pino` (JSON en prod/staging, pretty en dev) + tablas `audit_logs` y `error_logs`
 
 ## Arquitectura
 
 ```
-Bootstrap → AppModule → CommonModule (filter, interceptor, guard global)
-       → módulos: auth, users, readings, ia, health
-       → Drizzle ORM (PostgreSQL) + AI providers (MiniMax-M3, groq)
+Bootstrap (main.ts: helmet, CORS, rawBody, Scalar)
+  → AppModule → CommonModule (AllExceptionsFilter incl. HTTP 413, LoggingInterceptor, guards globales)
+  → 19 módulos de negocio e integración:
+      access-requests, admin, auth (mfa/ + oauth/ + sessions), billing, content,
+      evaluation, friendships, health, history, ia, logs, mail, moderation,
+      readings, security, settings, subscriptions, users, version
+  → Drizzle ORM (PostgreSQL 15 · 23 tablas) + MiniMax / Google + Stripe + Brevo + Turnstile
 ```
 
-Detalle completo en la
+Detalle completo de arquitectura, ciclo de vida de peticiones y **patrones de
+diseño** en la
 [documentación de arquitectura](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/architecture/overview.md).
 
 ## Quick start
@@ -45,7 +53,7 @@ npm ci
 
 # 2. Configurar entorno
 cp .env.example .env
-# Editar .env: JWT_SECRET, DB_PASSWORD, MINIMAX_API_KEY
+# Editar .env según las variables requeridas (BD, JWT, llaves locales de prueba)
 
 # 3. Levantar Postgres. El compose y el schema viven en dolynation-tlalli-infra:
 #    git clone https://github.com/DolyLanguagesORG/dolynation-tlalli-infra ../dolynation-tlalli-infra
@@ -59,52 +67,64 @@ curl http://localhost:3333/api/v1/health/live
 open http://localhost:3333/docs
 ```
 
-## Project structure
+## Estructura del proyecto (`src/`)
 
 ```
 src/
-├── main.ts                  # Bootstrap (helmet, ValidationPipe, Scalar)
-├── app.module.ts            # Composition root
-├── config/                  # env.config.ts, env.validation.ts (Zod)
-├── common/                  # Concerns transversales
-│   ├── decorators/          # @Public(), @CurrentUser()
-│   ├── errors/              # AllExceptionsFilter, ErrorCode, AppHttpException
-│   ├── guards/              # JwtAuthGuard
-│   ├── interceptors/        # LoggingInterceptor
-│   └── types/               # ApiResponse, ApiSuccessEnvelopeDto, envelope decorators
-├── database/                # @Global con Drizzle
-│   └── drizzle/             # schema.ts, relations.ts, types.ts
-└── modules/
-    ├── auth/                # register, login, refresh, /me, logout
-    ├── users/               # /users/streak
-    ├── readings/            # /readings (generar, listar, evaluar)
-    │   ├── prompt-generation/
-    │   ├── prompt-logs/
-    │   └── reading-cache.service.ts  # caché por hash de parámetros (RNF-04)
-    ├── ia/                  # /ia/chat (passthrough al provider activo)
-    │   └── providers/       # MiniMax-M3.provider, ai-provider.factory, interfaces
-    └── health/              # /health/live, /health/ready (Terminus)
+├── main.ts                          # Bootstrap (helmet, CORS, rawBody, Scalar)
+├── app.module.ts                    # Composition root
+├── config/                          # env.config.ts, env.validation.ts (Zod)
+├── common/                          # Concerns transversales
+│   ├── decorators/                  # @Public(), @AllowWithoutSubscription(), @CurrentUser(), @AdminOnly()
+│   ├── errors/                      # AllExceptionsFilter (incl. 413), ErrorCode, AppHttpException
+│   ├── guards/                      # JwtAuthGuard (token_version), SubscriptionGuard
+│   ├── interceptors/                # LoggingInterceptor
+│   └── types/                       # ApiResponse, ApiSuccessEnvelopeDto, envelope decorators
+├── database/                        # @Global con Drizzle ORM (23 tablas)
+│   └── drizzle/                     # schema.ts, relations.ts, types.ts
+└── modules/                         # 19 módulos:
+    ├── access-requests/             # Solicitudes manuales de plan o desbloqueo de idioma
+    ├── admin/                       # Panel admin, usuarios, solicitudes y consulta de logs
+    ├── auth/                        # register, login, refresh, logout, logout-all, sessions, mfa/, oauth/
+    ├── billing/                     # Stripe Checkout/Portal, PaymentSheet, webhooks e historial
+    ├── content/                     # Catálogos y recursos compartidos
+    ├── evaluation/                  # Evaluación PNL de comprensión lectora
+    ├── friendships/                 # Solicitudes de amistad, enlaces, bloqueos y rachas compartidas
+    ├── health/                      # /health/live, /health/ready (Terminus)
+    ├── history/                     # Historial de lecturas y puntajes
+    ├── ia/                          # MiniMax-M3 y Google Gemini (AIProviderFactory)
+    ├── logs/                        # AuditLogService, ErrorLogService y RequestContextMiddleware
+    ├── mail/                        # Brevo SMTP y plantillas multi-idioma
+    ├── moderation/                  # Moderación multi-capa de categorías (regex + IA + caché)
+    ├── readings/                    # Lecturas, reading-cache.service.ts (prompt_hash), glosario y prompt-logs
+    ├── security/                    # CaptchaGuard (Turnstile) y IpRateLimitGuard
+    ├── settings/                    # Idiomas, categorías y cambio anual / créditos
+    ├── subscriptions/               # Reglas y cuotas por plan (dolly, dolly_plus, dolly_pro)
+    ├── users/                       # Perfil, racha diaria y preferencias
+    └── version/                     # Metadatos de versión y build (`GET /api/v1/version`)
 ```
 
 ## Scripts
 
-| Script                  | Qué hace                                                  |
-| ----------------------- | --------------------------------------------------------- |
-| `npm run start`         | Inicia el servidor en modo producción (requiere `npm run build`) |
-| `npm run start:dev`     | Modo desarrollo con hot-reload (Nest watch)               |
-| `npm run start:debug`   | Modo desarrollo con Node debugger                         |
-| `npm run build`         | Compila TypeScript → `dist/`                              |
-| `npm run lint`          | ESLint con `--fix`                                        |
-| `npm run lint:check`    | ESLint sin `--fix` (para CI)                              |
-| `npm run format`        | Prettier con `--write`                                    |
-| `npm run format:check`  | Prettier con `--check` (para CI)                          |
-| `npm run typecheck`     | `tsc --noEmit`                                            |
-| `npm run test`          | Jest (unit + e2e, un solo config)                         |
-| `npm run test:watch`    | Jest en modo watch                                        |
-| `npm run test:cov`      | Jest con coverage                                         |
-| `npm run test:e2e`      | Solo e2e (config dedicado)                                |
-| `npm run verify`        | typecheck + lint:check + format:check + test (todo en uno) |
-| `npm run verify:fix`    | format + lint (--fix) + typecheck + test                  |
+| Script | Qué hace |
+| --- | --- |
+| `npm run start` | Inicia el servidor en modo producción (`dist/main.js`) |
+| `npm run start:dev` | Modo desarrollo con hot-reload (`nest start --watch`) |
+| `npm run start:debug` | Modo desarrollo con Node debugger |
+| `npm run build` | Compila TypeScript → `dist/` |
+| `npm run lint` | ESLint con `--fix` |
+| `npm run lint:check` | ESLint sin `--fix` (para CI) |
+| `npm run format` | Prettier con `--write` |
+| `npm run format:check` | Prettier con `--check` (para CI) |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run test` | Jest unitarias (`78` suites, `676` tests) |
+| `npm run test:watch` | Jest en modo watch |
+| `npm run test:cov` | Jest con cobertura (umbral bloqueante **`>= 70 %`** en líneas y sentencias) |
+| `npm run test:e2e` | Solo E2E con PostgreSQL 15 (`test/jest-e2e.json`: `19` suites, `116` tests) |
+| `npm run test:e2e:staging` | Suite E2E contra ambiente `staging` desplegado (`scripts/e2e-staging.mjs`) |
+| `npm run test:load:smoke` | Prueba de carga sostenida (`scripts/load-smoke.mjs`) |
+| `npm run verify` | `typecheck` + `lint:check` + `format:check` + `test` (todo en uno) |
+| `npm run verify:fix` | `format` + `lint` + `typecheck` + `test` |
 
 ## API docs
 
@@ -114,66 +134,67 @@ src/
 Auth: Bearer JWT en header `Authorization: Bearer <token>`.
 
 Las descripciones de DTOs, parámetros y operaciones están en **inglés**.
-Ver [`https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/api-contracts.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/api-contracts.md).
+Ver [`conventions/api-contracts.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/api-contracts.md).
 
 ## Environment
 
 Variables documentadas en
-[`https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/environment.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/environment.md).
+[`conventions/environment.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/environment.md).
 Template editable en [`.env.example`](./.env.example).
 
-La **caché de lecturas** (reutilizar una lectura con los mismos parámetros en
-vez de volver a llamar a la IA) tiene su propia política y sus variables
-(`READING_CACHE_ENABLED`, `READING_CACHE_TTL_SECONDS`):
-[`docs/reading-cache.md`](./docs/reading-cache.md).
+La **caché de lecturas** (reutilizar lecturas con idéntico `prompt_hash`) tiene
+su política y variables (`READING_CACHE_ENABLED`, `READING_CACHE_TTL_SECONDS`)
+en [`docs/reading-cache.md`](./docs/reading-cache.md).
 
-## Testing
+## Testing y Seguridad
 
 ```bash
-npm run verify    # typecheck + lint + format + test
+npm run verify      # typecheck + lint:check + format:check + unit tests
+npm run test:cov    # valida umbral mínimo de 70 % en sentencias y líneas
+npm run test:e2e    # requiere PostgreSQL 15 (incluye mfa-and-sessions y security-xss-sqli)
 ```
 
-Política completa en [`https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/testing.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/testing.md).
+- Política de pruebas central: [`PLAN-DE-PRUEBAS.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/plan/PLAN-DE-PRUEBAS.md)
+- Reporte de QA y seguridad: [`QA-SEGURIDAD.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/plan/QA-SEGURIDAD.md)
+- Diccionario de datos (23 tablas): [`diccionario-de-datos.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/diagrams/diccionario-de-datos.md)
+- Guard anti-secretos en CI: `bash scripts/check-no-real-keys.sh src test .github scripts .env.example`
 
 ## CI/CD
 
-Workflows en `.github/workflows/`:
+Workflows activos en `.github/workflows/`:
 
 | Workflow | Checks | Qué valida |
 | --- | --- | --- |
-| `ci-backend.yml` | `unit-and-static`, `e2e`, `build` | tipos, lint, formato, tests unitarios, e2e y compilación |
-| `openapi-guard.yml` | `openapi-guard` | que las respuestas 2xx usen el envelope correcto |
-| `pr-title.yml` | `pr-title`, `pr-target` | el título del PR y las ramas base y origen |
-| `pr-labels.yml` | `pr-labels` | copia al PR las etiquetas `sprint-*` y `area:*` del issue |
+| `ci-backend.yml` | `workflow-lint`, `unit-and-static`, `e2e`, `build` | Sintaxis de workflows, tipos, lint, formato, cobertura >= 70 %, no-real-keys, E2E con PostgreSQL 15 y compilación |
+| `openapi-guard.yml` | `openapi-guard` | Cobertura OpenAPI, `ApiSuccessEnvelopeDto` y orden de bootstrap (`bootstrap-ordering.e2e-spec.ts`) |
+| `build-images.yml` | Construcción de imagen | Publica imagen inmutable en GHCR tras merge en `develop` |
+| `deploy-dev.yml` | Despliegue dev | Autodespliegue del backend en `dev` (VPN) |
+| `pr-title.yml` | `pr-title`, `pr-target` | Título Conventional Commit del PR y ramas base/origen |
+| `pr-labels.yml` | `pr-labels` | Copia al PR las etiquetas `sprint-*` y `area:*` del issue |
+| `kanban.yml` | Sincronizar tablero | Vincula issues y PRs al Project de la organización |
+| `release-please.yml` / `release-guard.yml` | Versionado y guardas | PRs de release semántico y guardas de liberación |
 
-Seis checks son **obligatorios** para mergear contra `develop` y `main`:
-`unit-and-static`, `e2e`, `build`, `openapi-guard`, `pr-title` y
-`pr-target`. `pr-labels` es informativo: si falla avisa, pero no bloquea.
-
-> Los jobs `e2e` y `openapi-guard` aplican el **schema SQL**, que es propiedad
-> de `dolynation-tlalli-infra`; el workflow hace un checkout adicional de ese
-> repositorio para obtenerlo.
-
-`release.yml` no es un check de PR: corre al mergear en `main` y publica el tag.
+> Los jobs `e2e` y `openapi-guard` aplican el **schema SQL (`01-init.sql`)**, que
+> vive en `dolynation-tlalli-infra`, mediante checkout adicional del
+> repositorio de infraestructura.
 
 ## Conventions
 
-Todas las reglas del proyecto viven en **un solo sitio**:
-[`dolynation-ehecatl-docs/conventions/`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/tree/develop/conventions).
-Este repositorio solo las enlaza (no las copia: las copias se divergieron).
+Todas las reglas centrales viven en
+[`dolynation-ehecatl-docs/conventions/`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/tree/develop/conventions):
 
 - [Git workflow](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/git-workflow.md) — flujo de ramas
-- [Commits](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/commits.md) — Conventional Commits
-- [API contracts](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/api-contracts.md) — envelope + ErrorCode catalog
+- [Commits](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/commits.md) — Conventional Commits (cabecera <= 100 caracteres vía `commitlint`)
+- [API contracts](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/api-contracts.md) — envelope + `ErrorCode` catalog
 - [Code style](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/code-style.md) — TypeScript estricto
-- [Security](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/security.md) — auth, headers, secrets
+- [Security](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/security.md) — auth, headers, secretos
 - [Database](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/database.md) — schema y migraciones
 
 ## Contributing
 
 Lee la
 [guía para hacer un PR](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/operations/COMO-HACER-UN-PR.md)
-y las [convenciones](./docs/conventions/README.md).
+y las [convenciones locales](./docs/conventions/README.md).
 
 ## License
 
