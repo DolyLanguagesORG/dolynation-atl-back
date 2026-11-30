@@ -150,6 +150,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return this.okResponse(meta);
     }
 
+    // 3b) Errores de body-parser (PayloadTooLargeError -> 413), que no heredan de HttpException.
+    if (this.isPayloadTooLargeError(exception)) {
+      return this.okResponse({
+        code: ErrorCode.VALIDATION_ERROR,
+        status: HttpStatus.PAYLOAD_TOO_LARGE,
+        message: 'Request payload is too large.',
+      });
+    }
+
     // 4) Cualquier otro error no controlado: si no hay ErrorLogService inyectado, se registra directo aquí.
     if (!this.errorLogs) {
       this.logger.error(
@@ -223,6 +232,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
       default:
         return ErrorCode.INTERNAL_ERROR;
     }
+  }
+
+  /** Reconoce errores `entity.too.large` / 413 emitidos por `body-parser` antes del controlador. */
+  private isPayloadTooLargeError(exception: unknown): boolean {
+    if (typeof exception !== 'object' || exception === null) return false;
+    const candidate = exception as { status?: unknown; statusCode?: unknown; type?: unknown };
+    return (
+      candidate.type === 'entity.too.large' ||
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+      candidate.status === HttpStatus.PAYLOAD_TOO_LARGE ||
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+      candidate.statusCode === HttpStatus.PAYLOAD_TOO_LARGE
+    );
   }
 
   /** Reconoce el arreglo de mensajes emitido por el ValidationPipe de NestJS. */

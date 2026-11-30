@@ -51,6 +51,15 @@ class TestFilterController {
       'DB connection failed: postgres://app:supersecret@db:5432/dolynglish at /app/src/db.ts:42',
     );
   }
+
+  @Get('payload-too-large')
+  payloadTooLarge() {
+    throw Object.assign(new Error('request entity too large at /internal/raw-body.js:99'), {
+      status: 413,
+      statusCode: 413,
+      type: 'entity.too.large',
+    });
+  }
 }
 
 describe('AllExceptionsFilter (security audit)', () => {
@@ -137,6 +146,16 @@ describe('AllExceptionsFilter (security audit)', () => {
       expect(stringified).not.toContain('ai-circuit-open');
       expect(stringified).not.toContain('ai_chat');
       expect(stringified).not.toContain('provider failed');
+    });
+
+    it('maps body-parser entity.too.large errors to HTTP 413 without leaking internal details', async () => {
+      const res = await request(app.getHttpServer())
+        .get('/test-filter/payload-too-large')
+        .expect(413);
+      expect(res.body.data).toBeNull();
+      expect(res.body.error.code).toBe(ErrorCode.VALIDATION_ERROR);
+      expect(res.body.error.message).toBe('Request payload is too large.');
+      expect(JSON.stringify(res.body)).not.toContain('raw-body.js');
     });
   });
 
