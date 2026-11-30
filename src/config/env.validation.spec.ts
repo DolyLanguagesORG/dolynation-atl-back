@@ -445,4 +445,49 @@ describe('validateEnv', () => {
       );
     });
   });
+
+  describe('caché de lecturas (RNF-04)', () => {
+    it('viene desactivada por defecto (no altera los flujos existentes)', () => {
+      const env = validateEnv(base);
+
+      expect(env.READING_CACHE_ENABLED).toBe(false);
+      expect(env.READING_CACHE_TTL_SECONDS).toBe(3600);
+    });
+
+    it('lee el interruptor como booleano', () => {
+      expect(validateEnv({ ...base, READING_CACHE_ENABLED: 'true' }).READING_CACHE_ENABLED).toBe(
+        true,
+      );
+      expect(validateEnv({ ...base, READING_CACHE_ENABLED: '1' }).READING_CACHE_ENABLED).toBe(true);
+      expect(validateEnv({ ...base, READING_CACHE_ENABLED: 'false' }).READING_CACHE_ENABLED).toBe(
+        false,
+      );
+      expect(validateEnv({ ...base, READING_CACHE_ENABLED: '0' }).READING_CACHE_ENABLED).toBe(
+        false,
+      );
+    });
+
+    it('trata una variable vacia como "no configurada"', () => {
+      const env = validateEnv({
+        ...base,
+        READING_CACHE_ENABLED: '',
+        READING_CACHE_TTL_SECONDS: '',
+      });
+
+      expect(env.READING_CACHE_ENABLED).toBe(false);
+      expect(env.READING_CACHE_TTL_SECONDS).toBe(3600);
+    });
+
+    it('acepta TTL 0 (sin caducidad) y lo rechaza si es negativo o no entero', () => {
+      expect(
+        validateEnv({ ...base, READING_CACHE_TTL_SECONDS: '0' }).READING_CACHE_TTL_SECONDS,
+      ).toBe(0);
+      expect(
+        validateEnv({ ...base, READING_CACHE_TTL_SECONDS: '120' }).READING_CACHE_TTL_SECONDS,
+      ).toBe(120);
+
+      expect(() => validateEnv({ ...base, READING_CACHE_TTL_SECONDS: '-1' })).toThrow();
+      expect(() => validateEnv({ ...base, READING_CACHE_TTL_SECONDS: '1.5' })).toThrow();
+    });
+  });
 });
