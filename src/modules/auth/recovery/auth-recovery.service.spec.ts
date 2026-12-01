@@ -47,19 +47,19 @@ describe('AuthRecoveryService', () => {
     const inserts: unknown[] = [];
     const selectQueue: unknown[][] = [];
 
+    const updateMock = jest.fn().mockImplementation(() => ({
+      set: jest.fn().mockImplementation((payload: unknown) => {
+        updates.push(payload);
+        return {
+          where: jest.fn().mockImplementation(() => ({
+            returning: jest.fn().mockResolvedValue([{ id: 101, targetPhoneE164: '+525512345678' }]),
+          })),
+        };
+      }),
+    }));
+
     const db = {
-      update: jest.fn().mockImplementation(() => ({
-        set: jest.fn().mockImplementation((payload: unknown) => {
-          updates.push(payload);
-          return {
-            where: jest.fn().mockImplementation(() => ({
-              returning: jest
-                .fn()
-                .mockResolvedValue([{ id: 101, targetPhoneE164: '+525512345678' }]),
-            })),
-          };
-        }),
-      })),
+      update: updateMock,
       insert: jest.fn().mockImplementation(() => ({
         values: jest.fn().mockImplementation((payload: unknown) => {
           inserts.push(payload);
@@ -102,7 +102,7 @@ describe('AuthRecoveryService', () => {
       provider,
     );
 
-    return { service, db, users, emailTokens, provider, selectQueue, updates, inserts };
+    return { service, db, users, emailTokens, provider, selectQueue, updates, inserts, updateMock };
   };
 
   it('oculta devCode cuando nodeEnv es production aunque el proveedor sea mock', async () => {
@@ -200,5 +200,20 @@ describe('AuthRecoveryService', () => {
     expect(oauthErr?.getResponse()).toMatchObject({
       code: ErrorCode.AUTH_PASSWORD_LOGIN_NOT_ALLOWED,
     });
+  });
+
+  it('bloquea cuentas solo-OAuth al intentar confirmar un teléfono de recuperación', async () => {
+    const h = createHarness();
+    h.users.findById.mockResolvedValue(buildUser({ password: null }));
+
+    const oauthErr = await h.service.confirmPhoneEnrollment(7, '123456').then(
+      () => null,
+      (err: unknown) => err as AppHttpException,
+    );
+    expect(oauthErr).toBeInstanceOf(AppHttpException);
+    expect(oauthErr?.getResponse()).toMatchObject({
+      code: ErrorCode.AUTH_PASSWORD_LOGIN_NOT_ALLOWED,
+    });
+    expect(h.updateMock).not.toHaveBeenCalled();
   });
 });
