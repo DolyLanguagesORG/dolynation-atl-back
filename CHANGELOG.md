@@ -11,6 +11,13 @@ un PR de release contra `develop` que sube la versión y escribe esta sección; 
 mergearlo se crean el tag anotado y la GitHub Release. Ver
 [`conventions/versioning.md`](https://github.com/DolyLanguagesORG/dolynation-ehecatl-docs/blob/develop/conventions/versioning.md).
 
+## [1.2.2](https://github.com/DolyLanguagesORG/dolynation-atl-back/compare/v1.2.1...v1.2.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **auth:** block phone recovery confirmation for oauth-only accounts ([#229](https://github.com/DolyLanguagesORG/dolynation-atl-back/issues/229)) ([066000e](https://github.com/DolyLanguagesORG/dolynation-atl-back/commit/066000e303a914ca047beefc4c12cfd312ff7bc3))
+
 ## [1.2.1](https://github.com/DolyLanguagesORG/dolynation-atl-back/compare/v1.2.0...v1.2.1) (2026-11-30)
 
 
