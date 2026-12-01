@@ -219,6 +219,9 @@ export class AuthRecoveryService {
   /** Confirma el código OTP de verificación y guarda el teléfono E.164 verificado en el usuario. */
   async confirmPhoneEnrollment(userId: number, code: string): Promise<RecoveryStatusResult> {
     const user = await this.requireActiveUser(userId);
+    if (!user.password) {
+      throw new AppHttpException(ErrorCode.AUTH_PASSWORD_LOGIN_NOT_ALLOWED);
+    }
     const otpRecord = await this.verifyAndConsumeLatestOtp(user.id, 'phone_verify', code);
     if (!otpRecord) {
       throw new AppHttpException(ErrorCode.AUTH_RECOVERY_OTP_INVALID);
